@@ -55,6 +55,17 @@ Edit `.env` and set:
 
 ### 2. Start all services (Docker)
 
+**Windows:** one command starts Docker Desktop (if needed), Compose, Upwork Chrome,
+the Cursor bridge and the Telegram bot:
+
+```powershell
+.\scripts\start-jobpilot.ps1
+```
+
+Details and options: [WINDOWS-DEPLOY.md](WINDOWS-DEPLOY.md).
+
+Linux / manual start:
+
 ```bash
 ./scripts/docker-up.sh
 ```
@@ -161,11 +172,15 @@ After `/dev`, send plain-text tasks, e.g. «проверь логи celery», «
 **Setup for Docker (recommended):**
 
 1. Set `CURSOR_API_KEY` and `TELEGRAM_DEV_AGENT_ENABLED=true` in `.env`.
-2. Set `CURSOR_WORKSPACE=/home/you/jobpilot-ai` (absolute host path).
-3. Start everything: `./scripts/docker-up.sh` — bridge credentials go to `data/cursor_bridge.env` automatically.
+2. Set `CURSOR_WORKSPACE` to the absolute host path: `/home/you/jobpilot-ai` on Linux,
+   `C:/Projects/jobpilot-ai` on Windows.
+3. Start everything:
+   - Linux: `./scripts/docker-up.sh` — bridge credentials go to `data/cursor_bridge.env` automatically.
+   - Windows: `.\scripts\start-jobpilot.ps1` (also starts Docker Desktop, Compose, Upwork Chrome and the bot) — see [WINDOWS-DEPLOY.md](WINDOWS-DEPLOY.md).
 4. In Telegram: `/dev` → send tasks.
 
-If bridge stops, restart: `python scripts/run_cursor_bridge.py` then `docker compose restart telegram-bot`.
+If bridge stops, restart it (`python scripts/run_cursor_bridge.py` on Linux,
+`.\scripts\start-jobpilot.ps1` on Windows), then `docker compose restart telegram-bot`.
 
 ## API Endpoints
 
@@ -199,8 +214,23 @@ LearningAgent adjusts scoring weights and stores successful proposals in Qdrant.
 | -------- | ------------------ | --------------------------------------------------------------------------------------- |
 | Kwork    | `kwork`            | Supported (Playwright listing + optional login)                                         |
 | Generic  | `generic`          | Configurable CSS selectors via `GENERIC_SCRAPER_*`                                      |
-| Upwork   | `upwork`           | Experimental — may require manual fixes                                                 |
+| Upwork   | `upwork`           | Browser session via `UPWORK_STORAGE_STATE`; scraping, proposal send and chat approval cards |
 | FL.ru    | `fl_ru`            | Listing scrape + pipeline; session via `FL_RU_STORAGE_STATE`; auto-send not implemented |
+
+### Upwork browser
+
+Upwork tasks can run in headless Playwright using `UPWORK_STORAGE_STATE`, or connect
+to a logged-in visible Chrome via `UPWORK_CDP_URL` (for example
+`http://192.168.65.254:9222` in Docker Desktop on Windows). On Windows, start Chrome
+with the dedicated profile and CDP port:
+
+```powershell
+.\scripts\start_upwork_chrome.ps1
+```
+
+Sign in to Upwork in the opened window. Chrome CDP rejects hostname-based `Host`
+headers, so use the host IP that resolves from the container, not `host.docker.internal`.
+See [WINDOWS-DEPLOY.md](WINDOWS-DEPLOY.md) for the Windows Docker Desktop details.
 
 ## Adding a Scraper
 
@@ -238,11 +268,11 @@ MIT
 
 ### Модели по задачам
 
-`OLLAMA_MODEL=nemotron-3-nano:30b` используется для фильтрации, обучения и сводок переписки. `OLLAMA_SCORING_MODEL=gpt-oss:120b` используется для оценки заказов. Отклики, ответы клиентам и правки текстов используют основной `LLM_PROVIDER=openai` и существующий `OPENAI_MODEL`. При исчерпании лимита Ollama оценка переключается на `OPENAI_MODEL`, рутина на `OPENAI_SIMPLE_MODEL`, если включён `OLLAMA_AUTO_FALLBACK`. После изменения настроек перезапустите приложение и Celery workers.
+`OLLAMA_MODEL=nemotron-3-nano:30b` используется для фильтрации, обучения и сводок переписки. `OLLAMA_SCORING_MODEL=gpt-oss:120b` используется для оценки заказов. Отклики, ответы клиентам и правки текстов используют основной `LLM_PROVIDER=openai` и существующий `OPENAI_MODEL`. При `LLM_SIMPLE_PROVIDER=openrouter` фильтрация, обучение, сводки и оценка заказов идут через OpenRouter (`OPENROUTER_SIMPLE_MODEL` и `OPENROUTER_MODEL` соответственно). При исчерпании лимита Ollama оценка переключается на `OPENAI_MODEL`, рутина на `OPENAI_SIMPLE_MODEL`, если включён `OLLAMA_AUTO_FALLBACK`. После изменения настроек перезапустите приложение и Celery workers.
 
 ### OpenRouter и бесплатные модели
 
-Для бесплатной фильтрации, обучения и сводок задайте в `.env`:
+Для бесплатной фильтрации, обучения, сводок и оценки заказов задайте в `.env`:
 
 ```dotenv
 OPENROUTER_API_KEY=ваш-ключ
