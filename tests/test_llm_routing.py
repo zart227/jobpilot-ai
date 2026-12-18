@@ -4,9 +4,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.config import Settings
+from app.llm.model_catalog import ModelTask
 from app.llm.provider import (
     OllamaProvider,
     OpenAIProvider,
+    OpenRouterProvider,
     get_llm_provider,
     get_scoring_llm_provider,
     get_simple_llm_provider,
@@ -34,6 +36,19 @@ def test_routing():
     assert scoring._fallback_model == 'main-gpt'
     assert isinstance(main, OpenAIProvider)
     assert main._model == 'main-gpt'
+
+
+def test_openrouter_simple_routes_scoring_to_openrouter():
+    cfg = Settings(
+        _env_file=None, LLM_PROVIDER='openai', LLM_SIMPLE_PROVIDER='openrouter',
+        OPENAI_API_KEY='test', OPENROUTER_API_KEY='or-test',
+        OPENROUTER_MODEL='auto', OPENROUTER_SIMPLE_MODEL='auto',
+        OLLAMA_AUTO_FALLBACK=False,
+    )
+    scoring = get_scoring_llm_provider(cfg)
+    assert isinstance(scoring, OpenRouterProvider)
+    assert scoring._model == 'auto'
+    assert scoring._task == ModelTask.SCORING
 
 
 @pytest.mark.asyncio

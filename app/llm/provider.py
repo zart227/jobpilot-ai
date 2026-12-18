@@ -615,4 +615,6 @@ def get_scoring_llm_provider(settings: Settings | None = None) -> LLMProvider:
         return OllamaProvider(
             cfg, model=cfg.ollama_scoring_model, fallback_model=cfg.openai_model, task=ModelTask.SCORING
         )
+    if cfg.llm_simple_provider == "openrouter":
+        return OpenRouterProvider(cfg, model=cfg.openrouter_model, task=ModelTask.SCORING)
     return get_llm_provider(cfg)
