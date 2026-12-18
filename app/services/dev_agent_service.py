@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -99,12 +100,22 @@ def resolve_bridge_credentials(settings: Settings | None = None) -> BridgeCreden
     return None
 
 
+def _resolve_workspace_path(raw: str) -> str:
+    text = raw.strip()
+    is_windows_path = (
+        len(text) >= 3 and text[0].isalpha() and text[1] == ":" and text[2] in "\\/"
+    ) or text.startswith("\\\\")
+    if os.name != "nt" and is_windows_path:
+        return str(PureWindowsPath(text))
+    return str(Path(text).expanduser().resolve())
+
+
 def resolve_agent_workspace(settings: Settings | None = None) -> str:
     cfg = settings or get_settings()
     host_workspace = cfg.cursor_workspace_host.strip()
     if host_workspace:
-        return str(Path(host_workspace).expanduser().resolve())
-    return str(Path(cfg.cursor_workspace).expanduser().resolve())
+        return _resolve_workspace_path(host_workspace)
+    return _resolve_workspace_path(cfg.cursor_workspace)
 
 
 def resolve_workspace(settings: Settings | None = None) -> str:

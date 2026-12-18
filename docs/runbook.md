@@ -95,6 +95,8 @@ JOBPILOT_DRILL_DB=jobpilot_ai_drill ./scripts/restore_postgres_drill.sh ./backup
 
 См. [cursor-bridge-security.md](cursor-bridge-security.md). Быстрая проверка политики: `pytest -q tests/test_cursor_bridge_policy.py`.
 
+Windows: полный запуск — `.\scripts\start-jobpilot.ps1` (см. [WINDOWS-DEPLOY.md](../WINDOWS-DEPLOY.md)).
+
 ## Embeddings (Qdrant)
 
 При сбое индексации на scrape у job появляется `raw_data.embedding_pending=true`. Beat задача `reindex-pending-embeddings` (каждые 30 мин) или вручную:

@@ -1,0 +1,47 @@
+FROM python:3.12-slim
+
+# Corporate TLS interception on this host re-signs HTTPS with a locally trusted
+# Kaspersky root CA. Containers have no access to the Windows certificate store,
+# so bake the root CA into the image trust store.
+COPY docker/ca/kaspersky-root.crt /usr/local/share/ca-certificates/kaspersky-root.crt
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY pyproject.toml README.md requirements-lock.txt ./
+COPY app ./app
+COPY scripts ./scripts
+COPY alembic.ini ./alembic.ini
+COPY alembic ./alembic
+
+RUN pip install --upgrade pip \
+    && pip install -r requirements-lock.txt \
+    && pip install --no-deps -e . \
+    && python -c "import certifi; open(certifi.where(), 'a').write(open('/usr/local/share/ca-certificates/kaspersky-root.crt').read())"
+
+RUN pip install playwright && playwright install --with-deps chromium
+
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
+
+RUN chown -R 1000:1000 /app /ms-playwright /entrypoint.sh
+
+USER 1000:1000
+
+ENTRYPOINT ["/entrypoint.sh"]

@@ -24,6 +24,15 @@ def test_resolve_agent_workspace_prefers_host_path(tmp_path, monkeypatch):
     assert resolve_agent_workspace(settings) == str(tmp_path.resolve())
 
 
+def test_resolve_agent_workspace_keeps_windows_host_path_in_container(monkeypatch):
+    monkeypatch.setattr("app.services.dev_agent_service.os.name", "posix")
+    settings = Settings(
+        CURSOR_WORKSPACE="/app",
+        CURSOR_WORKSPACE_HOST="C:/Projects/jobpilot-ai",
+    )
+    assert resolve_agent_workspace(settings) == r"C:\Projects\jobpilot-ai"
+
+
 def test_load_and_resolve_bridge_credentials(tmp_path):
     env_file = tmp_path / "cursor_bridge.env"
     env_file.write_text(

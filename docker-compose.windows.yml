@@ -1,0 +1,196 @@
+# Windows / Docker Desktop variant of docker-compose.yml.
+# Differences from the Linux compose:
+# - no Linux-only host bind mounts (/home/arthur/... proxy lists);
+# - bridge networking instead of network_mode: host;
+# - telegram-bot is opt-in via --profile telegram (needs a real bot token).
+# Usage: docker compose -f docker-compose.windows.yml up -d --build
+
+x-app-env: &app-env
+    PYTHONPATH: /app
+    DATABASE_URL: postgresql+asyncpg://jobpilot:${POSTGRES_PASSWORD:-jobpilot_secret}@postgres:5432/jobpilot_ai
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/1
+    QDRANT_URL: http://qdrant:6333
+    JOBPILOT_IN_DOCKER: "1"
+
+x-docker-logging: &docker-logging
+    logging:
+        driver: json-file
+        options:
+            max-size: "10m"
+            max-file: "5"
+
+services:
+    postgres:
+        image: postgres:16-alpine
+        container_name: jobpilot-postgres
+        environment:
+            POSTGRES_USER: jobpilot
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jobpilot_secret}
+            POSTGRES_DB: jobpilot_ai
+        volumes:
+            - postgres_data:/var/lib/postgresql/data
+        ports:
+            - "127.0.0.1:55432:5432"
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U jobpilot -d jobpilot_ai"]
+            interval: 5s
+            timeout: 5s
+            retries: 10
+        restart: unless-stopped
+
+    redis:
+        image: redis:7-alpine
+        container_name: jobpilot-redis
+        ports:
+            - "127.0.0.1:16379:6379"
+        healthcheck:
+            test: ["CMD", "redis-cli", "ping"]
+            interval: 5s
+            timeout: 3s
+            retries: 10
+        restart: unless-stopped
+
+    qdrant:
+        image: qdrant/qdrant:v1.13.6
+        container_name: jobpilot-qdrant
+        ulimits:
+            nofile:
+                soft: 65536
+                hard: 65536
+        ports:
+            - "127.0.0.1:16333:6333"
+            - "127.0.0.1:16334:6334"
+        volumes:
+            - qdrant_data:/qdrant/storage
+        healthcheck:
+            test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+            interval: 10s
+            timeout: 5s
+            retries: 10
+            start_period: 10s
+        restart: unless-stopped
+
+    api:
+        build:
+            context: .
+            dockerfile: Dockerfile.windows
+        container_name: jobpilot-api
+        <<: *docker-logging
+        restart: unless-stopped
+        command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+        env_file: .env
+        environment:
+            <<: *app-env
+            API_HOST: 0.0.0.0
+            API_PORT: 8000
+            JOBPILOT_SKIP_DB_MIGRATE: "0"
+        ports:
+            - "127.0.0.1:8010:8000"
+        depends_on:
+            postgres:
+                condition: service_healthy
+            redis:
+                condition: service_healthy
+            qdrant:
+                condition: service_healthy
+        volumes:
+            - ./app:/app/app
+            - ./alembic.ini:/app/alembic.ini:ro
+            - ./alembic:/app/alembic:ro
+            - ./scripts:/app/scripts
+            - ./data:/app/data
+
+    celery-worker:
+        build:
+            context: .
+            dockerfile: Dockerfile.windows
+        container_name: jobpilot-celery-worker
+        <<: *docker-logging
+        restart: unless-stopped
+        command: celery -A app.celery_app worker --loglevel=info --concurrency=2
+        env_file: .env
+        environment:
+            <<: *app-env
+            JOBPILOT_SKIP_DB_MIGRATE: "1"
+        depends_on:
+            postgres:
+                condition: service_healthy
+            redis:
+                condition: service_healthy
+            qdrant:
+                condition: service_healthy
+        volumes:
+            - ./app:/app/app
+            - ./alembic.ini:/app/alembic.ini:ro
+            - ./alembic:/app/alembic:ro
+            - ./scripts:/app/scripts:ro
+            - ./data:/app/data
+
+    celery-beat:
+        build:
+            context: .
+            dockerfile: Dockerfile.windows
+        container_name: jobpilot-celery-beat
+        <<: *docker-logging
+        restart: unless-stopped
+        command: celery -A app.celery_app beat --loglevel=info
+        env_file: .env
+        environment:
+            <<: *app-env
+            JOBPILOT_SKIP_DB_MIGRATE: "1"
+        depends_on:
+            redis:
+                condition: service_healthy
+            api:
+                condition: service_started
+        volumes:
+            - ./app:/app/app
+            - ./alembic.ini:/app/alembic.ini:ro
+            - ./alembic:/app/alembic:ro
+            - ./scripts:/app/scripts:ro
+            - ./data:/app/data
+
+    telegram-bot:
+        build:
+            context: .
+            dockerfile: Dockerfile.windows
+        container_name: jobpilot-telegram
+        profiles: ["telegram"]
+        <<: *docker-logging
+        restart: unless-stopped
+        command: python -m app.telegram.bot
+        env_file: .env
+        environment:
+            <<: *app-env
+            API_HOST: api
+            API_PORT: 8000
+            JOBPILOT_SKIP_DB_MIGRATE: "1"
+        depends_on:
+            postgres:
+                condition: service_healthy
+            redis:
+                condition: service_healthy
+            api:
+                condition: service_started
+        volumes:
+            - ./app:/app/app
+            - ./alembic.ini:/app/alembic.ini:ro
+            - ./alembic:/app/alembic:ro
+            - ./scripts:/app/scripts
+            - ./data:/app/data
+
+    flaresolverr:
+        image: ghcr.io/flaresolverr/flaresolverr:latest
+        container_name: jobpilot-flaresolverr
+        profiles: ["flaresolverr"]
+        environment:
+            LOG_LEVEL: info
+        ports:
+            - "127.0.0.1:18191:8191"
+        restart: unless-stopped
+
+volumes:
+    postgres_data:
+    qdrant_data:
