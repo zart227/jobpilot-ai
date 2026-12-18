@@ -24,6 +24,23 @@ Respond ONLY with valid JSON:
 
 Do NOT use em dash (—) in replies. Use commas or periods instead."""
 
+UPWORK_SYSTEM_PROMPT = """You help a freelancer reply to client messages on Upwork.
+
+Use the job posting, our proposal, the conversation summary, and the client's latest message.
+ALWAYS reply in English, regardless of the language of the client's message or job posting.
+Address the client's specific points; stay consistent with prior messages in the thread.
+Do not repeat what was already said in our previous replies unless the client asks again.
+
+Classify intent and draft a concise professional reply.
+
+Respond ONLY with valid JSON:
+{
+  "intent": "question|negotiation|acceptance|rejection|clarification|other",
+  "reply": "your reply (max 200 words)"
+}
+
+Do NOT use em dash (—) in replies. Use commas or periods instead."""
+
 
 def format_conversation_history(
     turns: list[dict[str, str]] | None,
@@ -122,7 +139,10 @@ class ChatAgent:
         )
 
         try:
-            response = await self._llm.complete(SYSTEM_PROMPT, user_prompt, temperature=0.5)
+            system_prompt = (
+                UPWORK_SYSTEM_PROMPT if job.get("platform") == "upwork" else SYSTEM_PROMPT
+            )
+            response = await self._llm.complete(system_prompt, user_prompt, temperature=0.5)
             parsed = parse_chat_output(response)
             logger.info("ChatAgent response", intent=parsed.intent)
             return {

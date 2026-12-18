@@ -18,11 +18,21 @@ def review_max_working_hours(settings: Settings | None = None) -> float:
     return float(settings.review_max_hours)
 
 
+def review_max_calendar_days(settings: Settings | None = None) -> float:
+    settings = settings or get_settings()
+    return float(getattr(settings, "review_max_calendar_days", 7.0))
+
+
+def _limit_label(value: float) -> str:
+    return str(int(value)) if value == int(value) else str(value)
+
+
 def review_first_ineligible_reason(settings: Settings | None = None) -> str:
     cap = review_max_working_hours(settings)
-    label = int(cap) if cap == int(cap) else cap
+    days_cap = review_max_calendar_days(settings)
     return (
-        f"Не подтверждены простой объём, цена, срок до 1 дня и трудозатраты до {label} рабочих часов"
+        "Не подтверждены простой объём, цена, "
+        f"срок до {_limit_label(days_cap)} дней и трудозатраты до {_limit_label(cap)} рабочих часов"
     )
 
 
@@ -71,9 +81,10 @@ def kwork_assessment_rejection(
         if not ignore_stale:
             return "assessment_stale"
     hours, days = assessment.get("estimated_hours"), assessment.get("estimated_calendar_days")
+    max_days = review_max_calendar_days()
     if (
         not assessment_hours_within_review_cap(hours)
-        or type(days) not in (int, float) or not math.isfinite(days) or not 0 < days <= 1
+        or type(days) not in (int, float) or not math.isfinite(days) or not 0 < days <= max_days
         or assessment.get("scope_clear") is not True or assessment.get("complexity") != "simple"
     ):
         return "assessment_ineligible"
@@ -125,7 +136,13 @@ async def kwork_job_assessment_rejection(
     )
 
 
-def client_rejection(job: dict, minimum_rating: float, minimum_paid: int) -> str | None:
+def client_rejection(
+    job: dict,
+    minimum_rating: float,
+    minimum_paid: int,
+    minimum_total_spent: float | None = None,
+    minimum_hire_percent: float | None = None,
+) -> str | None:
     if job.get("platform") == "kwork":
         if job.get("client_stats_source") != "kwork_buyer_block_v1":
             return "Статистика заказчика не подтверждена проверенным блоком карточки"
@@ -135,6 +152,35 @@ def client_rejection(job: dict, minimum_rating: float, minimum_paid: int) -> str
             return "Нет подтверждённых данных карточки заказчика о проектах и найме"
         if projects < 5 or not 50 <= hired <= 100:
             return "Заказчик не соответствует порогу: от 5 проектов и найм от 50%"
+        return None
+    if job.get("platform") == "upwork":
+        if job.get("client_stats_source") not in (
+            "upwork_job_tile_v1",
+            "upwork_job_detail_v1",
+        ):
+            return "Статистика заказчика Upwork не подтверждена"
+        if job.get("client_payment_verified") is not True:
+            return "Оплата заказчика Upwork не подтверждена"
+        try:
+            rating = float(job.get("client_rating"))
+            spent = float(job.get("client_total_spent_usd"))
+            paid = int(job.get("client_completed_paid_orders"))
+        except (TypeError, ValueError, OverflowError):
+            return "Не подтверждены рейтинг, оплата и история заказчика Upwork"
+        if not math.isfinite(rating) or not minimum_rating <= rating <= 5:
+            return f"Рейтинг заказчика Upwork ниже {minimum_rating}/5 или не подтверждена шкала"
+        threshold = minimum_total_spent if minimum_total_spent is not None else 0.0
+        if not math.isfinite(spent) or spent < threshold:
+            return f"Заказчик Upwork потратил меньше ${threshold:g}"
+        if paid < minimum_paid:
+            return f"Нет подтверждения минимум {minimum_paid} оплаченной сделки у заказчика Upwork"
+        if minimum_hire_percent is not None:
+            try:
+                hire_percent = float(job.get("client_hire_percent"))
+            except (TypeError, ValueError, OverflowError):
+                return "Не подтверждён процент найма заказчика Upwork"
+            if not math.isfinite(hire_percent) or hire_percent < minimum_hire_percent:
+                return f"Процент найма заказчика Upwork ниже {minimum_hire_percent:g}%"
         return None
     rating = job.get("client_rating")
     paid = job.get("client_completed_paid_orders")

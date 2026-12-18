@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 import structlog
 
@@ -8,6 +9,7 @@ from app.llm.provider import get_llm_provider
 from app.memory.qdrant_store import get_memory_store
 from app.schemas.agent_state import JobPilotState
 from app.services.pipeline_llm_ledger import append_stage_log
+from app.utils.developer_profile import resolve_developer_profile
 from app.utils.formatting import (
     finalize_kwork_proposal,
     format_budget,
@@ -50,6 +52,13 @@ EXECUTION_PLAN:
 
 TIMELINE:
 <brief milestones with durations>"""
+
+UPWORK_SYSTEM_PROMPT = SYSTEM_PROMPT + """
+
+Upwork language override (critical):
+- ALWAYS write PROPOSAL, EXECUTION_PLAN and TIMELINE in English, regardless of the job posting language.
+- Start PROPOSAL with "Hello.".
+- Do not use Russian or any other language in the proposal."""
 
 KWORK_SYSTEM_PROMPT = """Write a selling Kwork offer (отклик) in Russian for Kwork Exchange. Each offer must be unique for THIS project.
 This text is sent directly to the buyer on Kwork. One connect is spent per offer.
@@ -116,6 +125,8 @@ class ProposalAgent:
             job["opportunity_assessment"] = state["opportunity_assessment"]
         score = state.get("score", 0)
         is_kwork = job.get("platform") == "kwork"
+        platform = job.get("platform")
+        profile = resolve_developer_profile(self._settings, platform)
 
         job_context = f"{job.get('title', '')} {job.get('description', '')[:500]}"
         try:
@@ -129,19 +140,31 @@ class ProposalAgent:
             phrases = []
 
         examples = ""
-        if similar:
+        visible_similar = similar
+        if platform == "upwork":
+            visible_similar = [
+                item for item in similar
+                if not re.search(r"[А-Яа-яЁё]", str(item.get("content", "")))
+            ]
+        if visible_similar:
             label = (
                 "Successful Kwork offer patterns (adapt ideas, do not copy wording):\n"
                 if is_kwork
                 else "Successful proposal patterns (adapt, do not copy):\n"
             )
             examples = f"\n\n{label}"
-            for item in similar[:2]:
+            for item in visible_similar[:2]:
                 examples += f"- {str(item.get('content', ''))[:300]}...\n"
 
         phrase_hint = ""
-        if phrases:
-            phrase_hint = f"\nHigh-conversion phrases to naturally incorporate: {', '.join(phrases[:3])}"
+        visible_phrases = phrases
+        if platform == "upwork":
+            visible_phrases = [
+                phrase for phrase in phrases
+                if not re.search(r"[А-Яа-яЁё]", str(phrase))
+            ]
+        if visible_phrases:
+            phrase_hint = f"\nHigh-conversion phrases to naturally incorporate: {', '.join(visible_phrases[:3])}"
 
         edit_pref_hint = ""
         try:
@@ -204,11 +227,17 @@ class ProposalAgent:
         if is_kwork and job.get("client_name"):
             client_line = f"Client name: {job.get('client_name')}\n"
 
+        language_hint = (
+            "\nLanguage requirement: write the entire proposal in English only.\n"
+            if platform == "upwork"
+            else ""
+        )
+
         user_prompt = f"""Developer:
-Name: {self._settings.developer_name}
-Skills: {self._settings.developer_skills}
-Rate: ${self._settings.developer_hourly_rate}/hr
-Bio: {self._settings.developer_bio}
+Name: {profile["name"]}
+Skills: {profile["skills"]}
+Rate: ${profile["hourly_rate"]}/hr
+Bio: {profile["bio"]}
 {portfolio_block}
 Job (score: {score}/100):
 Platform: {job.get('platform', 'unknown')}
@@ -217,12 +246,17 @@ Description: {job.get('description', '')}
 Budget: {budget_label}{offer_price_hint}
 Skills: {', '.join(job.get('skills', []))}
 Deadline: {job.get('deadline', 'Not specified')}
-{('Approved planning limit: complete in at most one calendar day.' if job.get('opportunity_assessment') else '')}
+            {('Approved planning limit: complete in at most seven calendar days.' if job.get('opportunity_assessment') else '')}
 {examples}{phrase_hint}{edit_pref_hint}
 
 Write a completely unique {"Kwork offer" if is_kwork else "proposal"} for this specific job."""
+        user_prompt += language_hint
 
-        system_prompt = KWORK_SYSTEM_PROMPT if is_kwork else SYSTEM_PROMPT
+        system_prompt = (
+            KWORK_SYSTEM_PROMPT
+            if is_kwork
+            else UPWORK_SYSTEM_PROMPT if platform == "upwork" else SYSTEM_PROMPT
+        )
         temperature = 0.85 if is_kwork else 0.8
 
         try:

@@ -129,7 +129,7 @@ async def resolve_conversation_history(
     my_user_id: int | None = None,
     client_message_id: str | None = None,
 ) -> list[dict[str, str]]:
-    if channel == "kwork" and thread_messages:
+    if channel in ("kwork", "upwork") and thread_messages:
         thread_history = conversation_from_kwork_thread(
             thread_messages,
             my_username=my_username,

@@ -12,6 +12,7 @@ from app.schemas.agent_state import JobPilotState
 from app.schemas.llm_outputs import parse_scoring_output
 from app.services.opportunity_policy import REVIEW_WEIGHTS
 from app.services.pipeline_llm_ledger import append_stage_log
+from app.utils.developer_profile import resolve_developer_profile
 
 logger = structlog.get_logger(__name__)
 
@@ -45,11 +46,12 @@ class ScoringAgent:
     async def run(self, state: JobPilotState) -> dict:
         job = state.get("job_data", {})
         weights = await self._get_active_weights()
+        profile = resolve_developer_profile(self._settings, job.get("platform"))
 
         user_prompt = f"""Developer profile:
-Skills: {self._settings.developer_skills}
-Excluded skills: {self._settings.developer_excluded_skills}
-Hourly rate: ${self._settings.developer_hourly_rate}
+Skills: {profile["skills"]}
+Excluded skills: {profile["excluded_skills"]}
+Hourly rate: ${profile["hourly_rate"]}
 
 Scoring weights (must apply):
 {json.dumps(weights, indent=2)}

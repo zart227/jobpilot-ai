@@ -22,6 +22,7 @@ class FilterLLMOutput(BaseModel):
     scope_clear: bool | None = Field(default=None, strict=True)
     minimum_price_rub: int | None = Field(default=None, strict=True, ge=500)
     complexity: Literal["simple", "moderate", "complex"] | None = None
+    task_summary_ru: str = Field(default="", max_length=1000)
 
     @field_validator("estimated_hours", "estimated_calendar_days")
     @classmethod

@@ -25,6 +25,7 @@ from app.services.notification_outbox import enqueue_notification
 from app.services.send_attempt_service import delivery_blocks_mutation
 from app.telegram.access import is_authorized_telegram
 from app.telegram.full_review import REVIEW_FORMAT
+from app.utils.proposal_review_text import proposal_task_summary, proposal_terms_line
 
 ReviewKind = Literal["proposal", "inbox"]
 
@@ -78,12 +79,15 @@ async def _queue_proposal(session, source, job, proposal, key, user_id):
     await session.flush()
     snapshot = await capture_proposal_card(session, pending.id, job, proposal)
     payload = snapshot.payload
-    heading = (
-        f"Повторный review: {job.title[:300]}\n{job.url or ''}\n"
-        f"Версия: {proposal.version}; оценка: {job.score}\n"
-        f"Цена: {payload['offer_price']} {payload['currency']}; "
-        f"срок: {payload['duration_days']} дней"
-    )
+    summary = proposal_task_summary(job)
+    heading_lines = [f"Повторный review: {job.title[:300]}"]
+    if job.url:
+        heading_lines.append(job.url)
+    if summary:
+        heading_lines.append(f"Суть задачи: {summary[:500]}")
+    heading_lines.append(f"Версия: {proposal.version}; оценка: {job.score}")
+    heading_lines.append(proposal_terms_line(job, payload))
+    heading = "\n".join(heading_lines)
     outbox = await enqueue_notification(
         kind="proposal_approval",
         idempotency_key=key,
@@ -113,6 +117,8 @@ async def _queue_proposal(session, source, job, proposal, key, user_id):
 
 async def _queue_inbox(session, source, key, user_id):
     pending = TelegramInboxPending(
+        platform=getattr(source, "platform", "kwork") or "kwork",
+        external_thread_id=getattr(source, "external_thread_id", None),
         interaction_id=source.interaction_id,
         job_id=source.job_id,
         proposal_id=source.proposal_id,

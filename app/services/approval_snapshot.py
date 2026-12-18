@@ -1,5 +1,7 @@
 """Durable presentation binding. A presented snapshot is not human authorization."""
 
+import math
+
 from app.config import get_settings
 from app.db.models import Job, Proposal, ProposalApprovalSnapshot
 from app.services.submission_policy import (
@@ -13,6 +15,27 @@ from app.utils.formatting import (
     normalize_kwork_offer_title,
     resolve_kwork_offer_price,
 )
+
+
+def kwork_duration_days(assessment: dict) -> int:
+    """Choose a Kwork duration from the AI's estimate, rounded up to a form option."""
+    allowed = (1, 2, 3, 5, 7)
+    days = assessment.get("estimated_calendar_days")
+    target: int | None = None
+    try:
+        if days is not None:
+            numeric = float(days)
+            if math.isfinite(numeric) and numeric > 0:
+                target = max(1, min(7, math.ceil(numeric)))
+    except (TypeError, ValueError):
+        target = None
+    if target is None:
+        complexity = assessment.get("complexity")
+        target = {"simple": 1, "moderate": 3, "complex": 7}.get(str(complexity), 7)
+    for option in allowed:
+        if option >= target:
+            return option
+    return 7
 
 
 def proposal_card_payload(
@@ -44,7 +67,7 @@ def proposal_card_payload(
         "budget_max": maximum,
         "currency": job.budget_currency,
         "offer_price": offer if job.platform == "kwork" else None,
-        "duration_days": (1 if assessment.get("minimum_price_rub") is not None else 7)
+        "duration_days": kwork_duration_days(assessment)
         if job.platform == "kwork"
         else None,
         "submission_action": submission_action or SUBMISSION_NEW_OFFER,

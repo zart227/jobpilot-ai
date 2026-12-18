@@ -281,6 +281,18 @@ class Settings(BaseSettings):
     )
 
     developer_name: str = Field(default="Developer", alias="DEVELOPER_NAME")
+    upwork_developer_name: str = Field(
+        default="",
+        alias="UPWORK_DEVELOPER_NAME",
+        description="Display name for Upwork proposals; falls back to DEVELOPER_NAME when empty",
+    )
+    upwork_developer_skills: str = Field(default="", alias="UPWORK_DEVELOPER_SKILLS")
+    upwork_developer_hourly_rate: float | None = Field(
+        default=None,
+        alias="UPWORK_DEVELOPER_HOURLY_RATE",
+        description="Upwork hourly rate; falls back to DEVELOPER_HOURLY_RATE when empty",
+    )
+    upwork_developer_bio: str = Field(default="", alias="UPWORK_DEVELOPER_BIO")
     developer_skills: str = Field(
         default="Python,FastAPI,PostgreSQL,Docker", alias="DEVELOPER_SKILLS"
     )
@@ -299,8 +311,24 @@ class Settings(BaseSettings):
 
     review_first_mode: bool = Field(default=True, alias="REVIEW_FIRST_MODE")
     review_max_hours: float = Field(default=8.0, gt=0, alias="REVIEW_MAX_HOURS")
+    review_max_calendar_days: float = Field(
+        default=7.0, gt=0, alias="REVIEW_MAX_CALENDAR_DAYS"
+    )
     client_min_rating: float = Field(default=4.8, ge=0, le=5, alias="CLIENT_MIN_RATING")
     client_min_paid_orders: int = Field(default=1, ge=1, alias="CLIENT_MIN_PAID_ORDERS")
+    upwork_client_min_total_spent: float = Field(
+        default=50.0,
+        ge=0,
+        alias="UPWORK_CLIENT_MIN_TOTAL_SPENT",
+        description="Minimum total spend for Upwork clients before applying",
+    )
+    upwork_client_min_hire_percent: float = Field(
+        default=50.0,
+        ge=0,
+        le=100,
+        alias="UPWORK_CLIENT_MIN_HIRE_PERCENT",
+        description="Minimum Upwork client hire rate before applying",
+    )
 
     scrape_interval_minutes: int = Field(default=30, alias="SCRAPE_INTERVAL_MINUTES")
     enabled_scrapers: str = Field(default="generic,kwork", alias="ENABLED_SCRAPERS")
@@ -403,6 +431,34 @@ class Settings(BaseSettings):
         description="Base URL e.g. http://127.0.0.1:8191 when using FlareSolverr",
     )
 
+    upwork_email: str = Field(default="", alias="UPWORK_EMAIL")
+    upwork_password: str = Field(default="", alias="UPWORK_PASSWORD")
+    upwork_storage_state: str = Field(
+        default="",
+        alias="UPWORK_STORAGE_STATE",
+        description="Playwright storage state JSON with Upwork cookies",
+    )
+    upwork_cdp_url: str = Field(
+        default="",
+        alias="UPWORK_CDP_URL",
+        description="Optional Chrome DevTools URL for a logged-in visible Chrome",
+    )
+    upwork_search_url: str = Field(
+        default="https://www.upwork.com/nx/search/jobs/",
+        alias="UPWORK_SEARCH_URL",
+        description="Upwork job search URL used by the scraper",
+    )
+    upwork_search_urls: str = Field(
+        default="",
+        alias="UPWORK_SEARCH_URLS",
+        description="Comma-separated Upwork search URLs for a broader stack",
+    )
+    upwork_scrape_login: bool = Field(
+        default=True,
+        alias="UPWORK_SCRAPE_LOGIN",
+        description="Log in via browser before scraping Upwork when no saved session exists",
+    )
+
     kwork_email: str = Field(default="", alias="KWORK_EMAIL")
     kwork_password: str = Field(default="", alias="KWORK_PASSWORD")
     kwork_category_url: str = Field(
@@ -465,6 +521,15 @@ class Settings(BaseSettings):
     kwork_inbox_check_interval_minutes: int = Field(
         default=15,
         alias="KWORK_INBOX_CHECK_INTERVAL_MINUTES",
+    )
+    upwork_inbox_check_enabled: bool = Field(
+        default=True,
+        alias="UPWORK_INBOX_CHECK_ENABLED",
+        description="Poll Upwork messages and notify via Telegram approval cards",
+    )
+    upwork_inbox_check_interval_minutes: int = Field(
+        default=15,
+        alias="UPWORK_INBOX_CHECK_INTERVAL_MINUTES",
     )
     job_processing_lease_seconds: int = Field(
         default=900,
@@ -531,6 +596,10 @@ class Settings(BaseSettings):
     kwork_inbox_state_file: str = Field(
         default="data/kwork_inbox_state.json",
         alias="KWORK_INBOX_STATE_FILE",
+    )
+    upwork_inbox_state_file: str = Field(
+        default="data/upwork_inbox_state.json",
+        alias="UPWORK_INBOX_STATE_FILE",
     )
 
     min_score_threshold: int = Field(default=35, alias="MIN_SCORE_THRESHOLD")

@@ -15,8 +15,23 @@ SEND_ATTEMPT_BLOCK_REASONS = frozenset(
 )
 
 
+def _platform_label(platform: str | None) -> str:
+    return {
+        "kwork": "Kwork",
+        "upwork": "Upwork",
+        "fl_ru": "FL.ru",
+        "weblancer": "Weblancer",
+    }.get(platform or "kwork", "Kwork")
+
+
 def kwork_steps_include_submit_click(steps: list[Any] | None) -> bool:
-    return any(str(step).startswith("нажатие «") for step in (steps or []))
+    for step in steps or []:
+        text = str(step).lower()
+        if ("нажат" in text or "click" in text) and (
+            "предлож" in text or "отправ" in text or "submit" in text
+        ):
+            return True
+    return False
 
 
 def format_proposal_send_block_message(
@@ -24,16 +39,18 @@ def format_proposal_send_block_message(
     *,
     last_error: str | None = None,
     debug: dict[str, Any] | None = None,
+    platform: str | None = None,
 ) -> str:
     """Operator-facing text when a new send is blocked by an in-flight SendAttempt."""
     debug = debug or {}
+    label = _platform_label(platform or debug.get("platform"))
     steps = debug.get("steps")
 
     if reason == "unknown_result":
         if kwork_steps_include_submit_click(steps):
             lead = (
-                "Предыдущая попытка остановилась после нажатия «Предложить»: "
-                "отклик мог уйти на Kwork."
+                "Предыдущая попытка остановилась после нажатия кнопки отправки: "
+                f"отклик мог уйти на {label}."
             )
         else:
             lead = (
@@ -48,7 +65,7 @@ def format_proposal_send_block_message(
         if detail and detail not in lead:
             return f"{lead} {detail}"
         return (
-            f"{lead} Проверьте «Мои отклики» на Kwork или повторите отправку после сверки."
+            f"{lead} Проверьте, ушёл ли отклик на {label}, или повторите отправку после сверки."
         )
 
     if reason == "already_sending":
@@ -67,7 +84,7 @@ def format_proposal_send_block_message(
         )
 
     if reason == "job_already_sent":
-        return "По этому заказу уже есть подтверждённая отправка на Kwork."
+        return f"По этому заказу уже есть подтверждённая отправка на {label}."
 
     if reason == "snapshot_mismatch":
         return "Текст отклика изменился относительно зафиксированной попытки — снова одобрите карточку (EDIT)."
@@ -89,14 +106,22 @@ def format_proposal_send_block_message(
 def format_ambiguous_delivery_outcome(
     error: str | None,
     debug: dict[str, Any] | None = None,
+    *,
+    platform: str | None = None,
 ) -> str:
     """Message when finalize stored unknown_result after a live send attempt."""
     debug = debug or {}
+    label = _platform_label(platform or debug.get("platform"))
     if kwork_steps_include_submit_click(debug.get("steps")):
-        base = error or "Отправка могла завершиться на стороне Kwork."
+        base = error or f"Отправка могла завершиться на стороне {label}."
+        if label == "Kwork":
+            return (
+                f"{base} Исход не подтверждён автоматически — проверьте «Мои отклики» "
+                "на Kwork перед повтором из бота."
+            )
         return (
-            f"{base} Исход не подтверждён автоматически — проверьте «Мои отклики» "
-            "на Kwork перед повтором из бота."
+            f"{base} Исход не подтверждён автоматически — проверьте отправленные "
+            f"отклики на {label} перед повтором из бота."
         )
     human = humanize_kwork_browser_error(error)
     if human:

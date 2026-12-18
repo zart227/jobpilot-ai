@@ -35,6 +35,10 @@ celery_app.conf.update(
             "task": "app.tasks.scrape_tasks.check_kwork_inbox",
             "schedule": timedelta(minutes=max(5, settings.kwork_inbox_check_interval_minutes)),
         },
+        "check-upwork-inbox": {
+            "task": "app.tasks.scrape_tasks.check_upwork_inbox",
+            "schedule": timedelta(minutes=max(5, settings.upwork_inbox_check_interval_minutes)),
+        },
         "deliver-notification-outbox": {
             "task": "app.tasks.scrape_tasks.deliver_notification_outbox",
             "schedule": timedelta(minutes=2),

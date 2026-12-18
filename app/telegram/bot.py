@@ -56,6 +56,7 @@ from app.services.proposal_sender import ProposalSender
 from app.services.reward_system import RewardSystem
 from app.services.send_attempt_service import delivery_blocks_mutation
 from app.services.submission_policy import pending_snapshot_is_edit_existing
+from app.services.upwork_browser import format_upwork_invalid_field_lines
 from app.telegram.access import (
     edit_preview_binding,
     edit_preview_matches_callback,
@@ -81,6 +82,7 @@ from app.utils.formatting import (
     resolve_kwork_offer_price,
     sanitize_proposal_text,
 )
+from app.utils.proposal_review_text import proposal_task_summary, proposal_terms_line
 from app.utils.proxy import create_telegram_bot
 
 logger = structlog.get_logger(__name__)
@@ -122,6 +124,7 @@ def _order_id_html_line(job: Job | None) -> str:
 def _platform_display_name(platform: str | None) -> str:
     return {
         "kwork": "Kwork",
+        "upwork": "Upwork",
         "fl_ru": "FL.ru",
         "weblancer": "Weblancer",
     }.get(platform or "", platform or "площадку")
@@ -301,18 +304,35 @@ def format_job_alert(job: Job, proposal: Proposal, score: int | None) -> str:
             if rating is not None:
                 parts.append(f"рейтинг {rating}")
             if paid is not None:
-                parts.append(f"оплаченных заказов (источник: профиль Kwork): {paid}")
+                paid_label = (
+                    "наймов"
+                    if job.platform == "upwork"
+                    else "оплаченных заказов (источник: профиль Kwork)"
+                )
+                parts.append(f"{paid_label}: {paid}")
             projects = (client.metadata_ or {}).get("projects_posted")
             hire_percent = (client.metadata_ or {}).get("hire_percent")
             if projects is not None:
-                parts.append(f"размещено проектов: {projects}")
+                projects_label = (
+                    "размещено заказов" if job.platform == "upwork" else "размещено проектов"
+                )
+                parts.append(f"{projects_label}: {projects}")
             if hire_percent is not None:
-                parts.append(f"нанято: {hire_percent}%")
+                hire_label = "процент найма" if job.platform == "upwork" else "нанято"
+                parts.append(f"{hire_label}: {hire_percent}%")
+            if job.platform == "upwork":
+                total_spent = (client.metadata_ or {}).get("total_spent_usd")
+                if total_spent is not None:
+                    parts.append(f"потрачено: ${float(total_spent):g}")
             if parts:
                 buyer_line = f"<b>Заказчик:</b> {html.escape(', '.join(parts))}\n"
 
     breakdown_line = ""
     assessment = (job.raw_data or {}).get("opportunity_assessment") or {}
+    task_summary = str(assessment.get("task_summary_ru") or "").strip()
+    summary_line = (
+        f"<b>Суть задачи:</b> {html.escape(task_summary)}\n" if task_summary else ""
+    )
     if assessment.get("estimated_hours") is not None:
         breakdown_line += f"<b>Оценка времени ИИ:</b> {html.escape(str(assessment['estimated_hours']))} ч; сложность: {html.escape(str(assessment.get('complexity') or 'не указана'))}\n"
     breakdown = job.score_breakdown or {}
@@ -324,6 +344,7 @@ def format_job_alert(job: Job, proposal: Proposal, score: int | None) -> str:
         f"<b>JobPilot AI Alert</b>\n\n"
         f"<b>New job found:</b>\n\n"
         f"<b>Title:</b> {html.escape(job.title)}\n"
+        f"{summary_line}"
         f"{order_id_line}"
         f"<b>Platform:</b> {html.escape(job.platform)}\n"
         f"<b>Budget:</b> {html.escape(budget)}\n"
@@ -551,6 +572,8 @@ def format_send_outcome_message(
         return format_fl_ru_failure_message(job, send_error, send_debug)
     if platform == "weblancer":
         return format_weblancer_failure_message(job, send_error, send_debug)
+    if platform == "upwork":
+        return format_upwork_failure_message(job, send_error, send_debug)
     if is_kwork_connects_limit_error(send_error):
         return format_kwork_connects_limit_message(job, send_error, send_debug)
     if is_kwork_paused() and job and job.platform == "kwork":
@@ -779,6 +802,91 @@ def format_kwork_failure_message(
     return text
 
 
+def format_upwork_failure_message(
+    job: Job | None,
+    send_error: str | None,
+    debug: dict[str, Any] | None,
+) -> str:
+    label = _platform_display_name("upwork")
+    parts = [f"❌ JobPilot AI: не удалось отправить отклик на {label}."]
+
+    title = (job.title if job else None) or (debug or {}).get("job_title")
+    if title:
+        parts.append(f"\n\n<b>Задание:</b> {html.escape(title)}")
+
+    order_id_line = _order_id_html_line(job).rstrip("\n")
+    if not order_id_line and debug and debug.get("job_url"):
+        platform = (job.platform if job else None) or debug.get("platform") or "upwork"
+        order_id = extract_site_order_id(url=debug["job_url"], platform=platform)
+        if order_id:
+            order_id_line = f"<b>№ заказа:</b> {html.escape(order_id)}"
+    if order_id_line:
+        parts.append(f"\n{order_id_line}")
+
+    job_url = (job.url if job else None) or (debug or {}).get("job_url")
+    if job_url:
+        parts.append(f'\n<a href="{html.escape(job_url)}">Открыть на {html.escape(label)}</a>')
+
+    if send_error:
+        display_error = send_error
+        if send_error in SEND_ATTEMPT_BLOCK_REASONS:
+            display_error = format_proposal_send_block_message(
+                send_error,
+                last_error=(debug or {}).get("reason"),
+                debug=debug,
+                platform="upwork",
+            )
+        parts.append(f"\n\n<b>Причина:</b> {html.escape(display_error)}")
+
+    if (debug or {}).get("send_attempt_status") == "unknown_result":
+        parts.append(
+            "\n\n⚠️ <b>Неопределённый результат отправки</b> (статус unknown_result в БД). "
+            "Перед повтором сверьте отклик на Upwork в разделе «Мои предложения». "
+            "Если отклика нет — нажмите «Повторить»."
+        )
+
+    if debug:
+        validation_errors = debug.get("validation_errors")
+        if validation_errors:
+            errors_text = "; ".join(
+                str(item).strip() for item in validation_errors if str(item).strip()
+            )
+            if errors_text:
+                parts.append(
+                    f"\n\n<b>Ответ формы Upwork:</b> {html.escape(errors_text[:600])}"
+                )
+        field_lines = format_upwork_invalid_field_lines(debug.get("invalid_fields"))
+        if field_lines:
+            rendered = "\n".join(html.escape(line) for line in field_lines)
+            parts.append(f"\n\n<b>Поля формы:</b>\n{rendered}")
+        steps = debug.get("steps")
+        if steps:
+            step_lines = "\n".join(
+                f"{index}. {html.escape(str(step))}" for index, step in enumerate(steps, 1)
+            )
+            parts.append(f"\n\n<b>Шаги до ошибки:</b>\n{step_lines}")
+        debug_file = debug.get("debug_file")
+        screenshot = debug.get("screenshot")
+        if debug_file or screenshot:
+            parts.append("\n\n<b>Дебаг:</b>")
+            if debug_file:
+                parts.append(f"\nJSON: <code>{html.escape(str(debug_file))}</code>")
+            if screenshot:
+                parts.append(f"\nСкрин: <code>{html.escape(str(screenshot))}</code>")
+
+    parts.append(
+        "\n\n<b>Что делать:</b>\n"
+        "1. Проверьте, ушёл ли отклик в Upwork → раздел «Мои предложения»\n"
+        "2. Если сессия устарела — python scripts/export_upwork_session.py\n"
+        "3. Если отклика нет — нажмите «Повторить» на карточке\n\n"
+        "Логи: docker compose logs telegram-bot --tail=50"
+    )
+    text = "".join(parts)
+    if len(text) > 4096:
+        return text[:4093] + "..."
+    return text
+
+
 async def queue_proposal_review(session, job: Job, proposal: Proposal, target_chat: int) -> uuid.UUID:
     """Persist one review request inside the caller's business transaction."""
     if not target_chat or proposal.job_id != job.id:
@@ -804,6 +912,14 @@ async def queue_proposal_review(session, job: Job, proposal: Proposal, target_ch
     if job.platform == "kwork":
         price = snapshot.payload["offer_price"]
         text += f"\n\nПараметры карточки: цена {price if price is not None else 'не определена'} RUB; срок {snapshot.payload['duration_days']} дн."
+    summary = proposal_task_summary(job)
+    heading_lines = [f"Отклик: {job.title[:300]}"]
+    if job.url:
+        heading_lines.append(job.url)
+    if summary:
+        heading_lines.append(f"Суть задачи: {summary[:500]}")
+    heading_lines.append(f"Версия: {proposal.version}; оценка: {job.score}")
+    heading_lines.append(proposal_terms_line(job, snapshot.payload))
     await enqueue_notification(
         kind="proposal_approval", idempotency_key=key, chat_id=target_chat,
         payload={
@@ -811,12 +927,7 @@ async def queue_proposal_review(session, job: Job, proposal: Proposal, target_ch
             "platform": job.platform,
             "alert_text": text, "review_format": "full_text_v1",
             "review_content": snapshot.payload["content"],
-            "review_heading": (
-                f"Отклик: {job.title[:300]}\n{job.url or ''}\n"
-                f"Версия: {proposal.version}; оценка: {job.score}\n"
-                f"Цена: {snapshot.payload['offer_price']} {snapshot.payload['currency']}; "
-                f"срок: {snapshot.payload['duration_days']} дней"
-            ),
+            "review_heading": "\n".join(heading_lines),
         }, reference_type="telegram_pending", reference_id=pending.id, session=session,
     )
     return pending.id
@@ -1166,13 +1277,16 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
         )
         await state.set_state(EditProposalState.reviewing)
 
+        summary = proposal_task_summary(job)
+        summary_line = f"Суть задачи: {summary[:500]}\n" if summary else ""
         preview_message = await send_full_review(
             message.answer,
             content=after,
             reference=pending_id,
             heading=f"Отредактированный отклик • заказ {order_id or job_id}.\n"
-            f"Цена: {review_parameters['offer_price']} {review_parameters['currency']}; "
-            f"срок: {review_parameters['duration_days']} дней.\n{review_parameters['url'] or ''}\n"
+            f"{summary_line}"
+            f"{proposal_terms_line(job, review_parameters)}.\n"
+            f"{review_parameters['url'] or ''}\n"
             f"Правка: {instruction[:1000]}",
             markup=edit_preview_keyboard(
                 pending_id, platform=data.get("platform") or job.get("platform")

@@ -13,9 +13,11 @@ from app.services.opportunity_policy import (
     client_rejection,
     kwork_opportunity_fingerprint,
     review_first_ineligible_reason,
+    review_max_calendar_days,
     review_max_working_hours,
 )
 from app.services.pipeline_llm_ledger import append_stage_log
+from app.utils.developer_profile import resolve_developer_profile
 from app.utils.formatting import format_budget
 
 logger = structlog.get_logger(__name__)
@@ -23,7 +25,7 @@ logger = structlog.get_logger(__name__)
 SYSTEM_PROMPT = """Determine if a freelance job posting is relevant for the developer profile.
 
 Respond ONLY with valid JSON:
-{"relevant": true/false, "reason": "brief explanation"}
+{"relevant": true/false, "reason": "brief explanation", "task_summary_ru": "краткая суть задачи на русском, 1-2 предложения"}
 
 Rules:
 - Accept any simple programming task: web, backend, frontend, fullstack, scripts, parsers, APIs, bots, data processing, fixes and small integrations
@@ -54,6 +56,7 @@ class FilterAgent:
     async def run(self, state: JobPilotState) -> dict:
         job = state.get("job_data", {})
         platform = job.get("platform")
+        profile = resolve_developer_profile(self._settings, platform)
         fl_ru_simple = platform == "fl_ru" and self._settings.fl_ru_simple_orders_only
         weblancer_simple = (
             platform == "weblancer" and self._settings.weblancer_simple_orders_only
@@ -64,8 +67,14 @@ class FilterAgent:
             or fl_ru_simple
             or weblancer_simple
         )
-        if quick_review and job.get("platform") == "kwork":
-            reason = client_rejection(job, self._settings.client_min_rating, self._settings.client_min_paid_orders)
+        if quick_review and platform in ("kwork", "upwork"):
+            reason = client_rejection(
+                job,
+                self._settings.client_min_rating,
+                self._settings.client_min_paid_orders,
+                getattr(self._settings, "upwork_client_min_total_spent", 0.0),
+                getattr(self._settings, "upwork_client_min_hire_percent", 0.0),
+            )
             if reason:
                 return {"is_relevant": False, "relevance_reason": reason}
         if job.get("platform") == "kwork":
@@ -91,7 +100,7 @@ class FilterAgent:
                 "relevance_reason": f"Требуется {excluded}, которого нет в профиле разработчика",
             }
 
-        skills = self._settings.developer_skills
+        skills = profile["skills"]
 
         description = job.get("description") or ""
         if job.get("platform") == "kwork" and (
@@ -115,11 +124,11 @@ class FilterAgent:
         )
 
         user_prompt = f"""Developer profile:
-Name: {self._settings.developer_name}
+Name: {profile["name"]}
 Skills: {skills}
 Excluded skills (do NOT accept as primary requirement): {self._settings.developer_excluded_skills}
-Hourly rate: ${self._settings.developer_hourly_rate}
-Bio: {self._settings.developer_bio}
+Hourly rate: ${profile["hourly_rate"]}
+Bio: {profile["bio"]}
 
 Job posting:
 Platform: {job.get('platform', 'unknown')}
@@ -132,10 +141,12 @@ Client: {job.get('client_name', 'Unknown')} (rating: {job.get('client_rating')})
 
         strategy = ""
         if quick_review:
+            max_days = review_max_calendar_days(self._settings)
+            max_days_label = int(max_days) if max_days == int(max_days) else max_days
             strategy = f"""
 Goal: first reviews with scarce connects. Accept simple, clearly bounded programming
 deliverables in any language or framework within {review_max_working_hours(self._settings)} working hours
-and one calendar day. Do not require the task to use a skill from the profile list.
+and up to {max_days_label} calendar days. Do not require the task to use a skill from the profile list.
 Prefer one bug fix, a small script, one API or site change, a parser, or a small bot change.
 Reject full products, multi-feature systems, vague scope, ongoing work, unknown effort,
 and non-programming tasks.
@@ -143,12 +154,13 @@ Low payment is acceptable. Never infer small effort only from a low budget or th
 Return estimated_hours (number), estimated_calendar_days (number, including dependencies
 and waiting time), scope_clear (boolean), complexity (simple, moderate or complex).
 If calendar duration is uncertain, set estimated_calendar_days to null.
+Also return task_summary_ru: a short Russian summary of the task in 1-2 sentences (max 300 characters).
 For Kwork also return minimum_price_rub (integer, at least 500): the minimum reasonable
 price for this specific scope, not simply the buyer's budget. Seller has no completed
 Kwork orders yet: prefer the lower competitive end (at or below buyer desired budget_min),
 not an inflated quote. Do not invent a clear scope.
 For Kwork use exactly these JSON keys: relevant, reason, estimated_hours,
-estimated_calendar_days, scope_clear, complexity, minimum_price_rub.
+estimated_calendar_days, scope_clear, complexity, minimum_price_rub, task_summary_ru.
 For FL.ru (simple-order mode) use the same keys except minimum_price_rub may be null.
 """
         try:
@@ -163,7 +175,7 @@ For FL.ru (simple-order mode) use the same keys except minimum_price_rub may be 
                 simple_gate = (
                     parsed.complexity != "simple"
                     or parsed.estimated_calendar_days is None
-                    or not 0 < parsed.estimated_calendar_days <= 1
+                    or not 0 < parsed.estimated_calendar_days <= review_max_calendar_days(self._settings)
                 )
                 if needs_kwork_assessment:
                     simple_gate = simple_gate or parsed.minimum_price_rub is None
@@ -194,6 +206,7 @@ For FL.ru (simple-order mode) use the same keys except minimum_price_rub may be 
                     "scope_clear": parsed.scope_clear,
                     "complexity": parsed.complexity,
                     "minimum_price_rub": parsed.minimum_price_rub,
+                    "task_summary_ru": parsed.task_summary_ru,
                     "reason": reason,
                 },
                 "llm_stage_log": append_stage_log(

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+  <body>
+    <p class="air3-alert">Please fix the errors below</p>
+    <div class="field">
+      <label for="cover">Cover letter</label>
+      <textarea id="cover" name="coverLetter" aria-invalid="true">Long proposal text that must not leak</textarea>
+    </div>
+    <div class="field">
+      <p>Schedule a rate increase</p>
+      <button id="rate-frequency" role="combobox" aria-invalid="true" type="button">Select a frequency</button>
+      <div class="air3-form-error">This field is required</div>
+    </div>
+    <div class="field">
+      <label for="step-rate">Hourly rate</label>
+      <input id="step-rate" name="rate" aria-invalid="true" value="1515" />
+      <div class="air3-form-error">Enter a valid amount</div>
+    </div>
+    <div class="field">
+      <label for="duration">Duration</label>
+      <button id="duration" role="combobox" type="button">Less than 1 month</button>
+    </div>
+    <div class="field" hidden>
+      <button id="hidden-frequency" role="combobox" type="button">Select a secret</button>
+    </div>
+  </body>
+</html>

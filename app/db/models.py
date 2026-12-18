@@ -327,6 +327,10 @@ class TelegramInboxPending(Base):
     __tablename__ = "telegram_inbox_pending"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    platform: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="kwork", server_default="kwork"
+    )
+    external_thread_id: Mapped[str | None] = mapped_column(String(255))
     interaction_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("interactions.id", ondelete="SET NULL")
     )

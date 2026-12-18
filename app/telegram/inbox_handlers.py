@@ -26,6 +26,10 @@ from app.services.kwork_inbox import (
     _get_kwork_actor,
     send_kwork_inbox_reply,
 )
+from app.services.upwork_inbox import (
+    fetch_upwork_thread_with_actor,
+    send_upwork_inbox_reply,
+)
 from app.services.send_attempt_service import delivery_blocks_mutation
 from app.telegram.access import (
     edit_preview_binding,
@@ -139,13 +143,25 @@ def register_inbox_handlers(router: Router) -> None:
             pending_snapshot = (
                 pending.job_id, pending.proposal_id, pending.kwork_username,
                 pending.client_message, pending.draft_reply, pending.chat_id, pending.message_id,
+                getattr(pending, "platform", "kwork") or "kwork",
+                getattr(pending, "external_thread_id", None),
             )
+            platform = getattr(pending, "platform", "kwork") or "kwork"
+            external_thread_id = getattr(pending, "external_thread_id", None)
             job_snapshot = (job.title, job.description) if job else None
             proposal_snapshot = (proposal.content, proposal.version) if proposal else None
 
         if job:
-            my_username, my_user_id = await _get_kwork_actor()
-            thread = await _fetch_kwork_thread(pending.kwork_username)
+            if platform == "upwork":
+                thread, actor = await fetch_upwork_thread_with_actor(external_thread_id or "")
+                my_username = ""
+                raw_user_id = str(actor.get("userId") or "")
+                my_user_id = int(raw_user_id) if raw_user_id.isdigit() else None
+                channel = "upwork"
+            else:
+                my_username, my_user_id = await _get_kwork_actor()
+                thread = await _fetch_kwork_thread(pending.kwork_username)
+                channel = "kwork"
             stale = False
             context_state = {}
             async with AsyncSessionLocal() as session:
@@ -159,7 +175,9 @@ def register_inbox_handlers(router: Router) -> None:
                     or not pending_matches_callback(current, callback)
                     or (current.job_id, current.proposal_id, current.kwork_username,
                         current.client_message, current.draft_reply, current.chat_id,
-                        current.message_id) != pending_snapshot
+                        current.message_id,
+                        getattr(current, "platform", "kwork") or "kwork",
+                        getattr(current, "external_thread_id", None)) != pending_snapshot
                     or not current_job or (current_job.title, current_job.description) != job_snapshot
                     or ((current_proposal.content, current_proposal.version) if current_proposal else None)
                     != proposal_snapshot
@@ -168,7 +186,8 @@ def register_inbox_handlers(router: Router) -> None:
                 if not stale:
                     context_state = await build_chat_agent_state(
                         session, current_job.id, client_message=current.client_message,
-                        thread_messages=thread or None, my_username=my_username,
+                        channel=channel, thread_messages=thread or None,
+                        my_username=my_username,
                         my_user_id=my_user_id, proposal=current_proposal,
                     )
             if stale:
@@ -367,6 +386,8 @@ async def _send_inbox_reply(
 
         username = pending.kwork_username
         user_id = pending.kwork_user_id
+        platform = getattr(pending, "platform", "kwork") or "kwork"
+        external_thread_id = getattr(pending, "external_thread_id", None)
         interaction_id = pending.interaction_id
         job_id = pending.job_id
         proposal_id = pending.proposal_id
@@ -386,25 +407,39 @@ async def _send_inbox_reply(
             await session.commit()
 
     try:
-        await callback.answer("⏳ Отправляю на Kwork...")
+        await callback.answer(
+            "⏳ Отправляю на Upwork..." if platform == "upwork" else "⏳ Отправляю на Kwork..."
+        )
     except Exception:
         pass
 
-    success, error = await send_kwork_inbox_reply(
-        user_id=user_id,
-        username=username,
-        reply_text=text,
-        pending_id=pending_uuid,
-        interaction_id=interaction_id,
-        job_id=job_id,
-        proposal_id=proposal_id,
-    )
+    if platform == "upwork":
+        success, error = await send_upwork_inbox_reply(
+            thread_id=external_thread_id or "",
+            username=username,
+            reply_text=text,
+            pending_id=pending_uuid,
+            interaction_id=interaction_id,
+            job_id=job_id,
+            proposal_id=proposal_id,
+        )
+    else:
+        success, error = await send_kwork_inbox_reply(
+            user_id=user_id,
+            username=username,
+            reply_text=text,
+            pending_id=pending_uuid,
+            interaction_id=interaction_id,
+            job_id=job_id,
+            proposal_id=proposal_id,
+        )
 
     await _safe_clear_reply_markup(callback.message)
     if success:
         label = "отредактированный ответ" if edited else "ответ"
+        platform_label = "Upwork" if platform == "upwork" else "Kwork"
         await callback.message.answer(
-            f"✅ JobPilot AI: {label} отправлен клиенту {username} на Kwork."
+            f"✅ JobPilot AI: {label} отправлен клиенту {username} на {platform_label}."
         )
     else:
         await callback.message.answer(

@@ -573,6 +573,8 @@ class JobPipelineService:
                     "client_id": str(job.client_id) if job.client_id else None,
                     "client_rating": client_rating,
                     "client_reviews": client_reviews,
+                    "client_payment_verified": client_metadata.get("payment_verified"),
+                    "client_total_spent_usd": client_metadata.get("total_spent_usd"),
                     "client_completed_paid_orders": client_metadata.get("completed_paid_orders"),
                     "client_projects_posted": client_metadata.get("projects_posted"),
                     "client_hire_percent": client_metadata.get("hire_percent"),

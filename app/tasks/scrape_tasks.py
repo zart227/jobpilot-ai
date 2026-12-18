@@ -21,6 +21,7 @@ from app.services.job_processing import (
 from app.services.job_task_enqueue import queue_process_single_job, release_process_job_enqueue
 from app.services.kwork_browser import refresh_kwork_pause_from_kwork
 from app.services.kwork_inbox import check_kwork_inbox as run_kwork_inbox_check
+from app.services.upwork_inbox import check_upwork_inbox as run_upwork_inbox_check
 from app.services.kwork_pause import (
     KWORK_PLATFORM,
     get_kwork_pause_reason,
@@ -275,6 +276,11 @@ def check_kwork_inbox_task() -> dict:
         logger.info("JobPilot AI skip Kwork inbox while paused", reason=reason)
         return {"skipped": True, "kwork_inbox_paused": True, "pause_reason": reason}
     return _run_async(run_kwork_inbox_check())
+
+
+@celery_app.task(name="app.tasks.scrape_tasks.check_upwork_inbox")
+def check_upwork_inbox_task() -> dict:
+    return _run_async(run_upwork_inbox_check())
 
 
 @celery_app.task(name="app.tasks.scrape_tasks.process_single_job")

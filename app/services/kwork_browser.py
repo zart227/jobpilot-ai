@@ -284,6 +284,7 @@ async def launch_browser(*, proxy: str | None = None) -> tuple[Playwright, Brows
             logger.info("Kwork browser using saved storage state", path=storage_state)
 
         context: BrowserContext = await browser.new_context(**context_kwargs)
+        context.set_default_timeout(60000)
         page = await context.new_page()
         return playwright, browser, page
     except BaseException:

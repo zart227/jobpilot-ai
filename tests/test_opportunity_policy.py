@@ -77,7 +77,8 @@ def test_kwork_buyer_listing_threshold(projects, hired, accepted):
     (8, 1, 'simple', 500, 1000, True), (8.1, 1, 'simple', 500, 1000, False),
     (2, 1, 'moderate', 500, 1000, False), (2, 1, 'simple', None, 1000, False),
     (2, 1, 'simple', 1500, 1000, False), (None, 1, 'simple', 500, 1000, False),
-    (2, None, 'simple', 500, 1000, False), (2, 2, 'simple', 500, 1000, False),
+        (2, None, 'simple', 500, 1000, False), (2, 8, 'simple', 500, 1000, False),
+        (2, 7, 'simple', 500, 1000, True),
 ])
 async def test_kwork_scope_and_minimum_price_must_be_confirmed(hours, days, complexity, price, budget, accepted):
     import json
@@ -118,7 +119,7 @@ def test_assessed_price_and_one_day_are_bound_to_approval_snapshot():
     proposal = SimpleNamespace(id='proposal', version=1, content='text')
     payload = proposal_card_payload(job, proposal)
     assert payload['offer_price'] == 700
-    assert payload['duration_days'] == 1
+    assert payload['duration_days'] == 7
 
 
 def test_review_first_ineligible_reason_uses_configured_hour_cap():
@@ -127,7 +128,7 @@ def test_review_first_ineligible_reason_uses_configured_hour_cap():
     from app.services.opportunity_policy import review_first_ineligible_reason
 
     assert review_first_ineligible_reason(SimpleNamespace(review_max_hours=8)) == (
-        "Не подтверждены простой объём, цена, срок до 1 дня и трудозатраты до 8 рабочих часов"
+        "Не подтверждены простой объём, цена, срок до 7 дней и трудозатраты до 8 рабочих часов"
     )
 
 
@@ -230,7 +231,7 @@ def test_kwork_assessment_rejects_legacy_or_changed_job_and_buyer():
     assert kwork_assessment_rejection({**job, 'client_hire_percent': 49}, assessment) == 'buyer_not_eligible'
     assert kwork_assessment_rejection({**job, 'client_projects_posted': 6}, assessment) == 'assessment_stale'
     assert kwork_assessment_rejection({**job, 'client_id': 'different-buyer'}, assessment) == 'assessment_stale'
-    assert kwork_assessment_rejection(job, {**assessment, 'estimated_calendar_days': 2}) == 'assessment_ineligible'
+    assert kwork_assessment_rejection(job, {**assessment, 'estimated_calendar_days': 8}) == 'assessment_ineligible'
 
 
 @pytest.mark.asyncio

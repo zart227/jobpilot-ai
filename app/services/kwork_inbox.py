@@ -257,6 +257,10 @@ def format_client_message_alert(
             lines.append(f"<b>Заказ:</b> {title} (№{html.escape(order_id)})")
         else:
             lines.append(f"<b>Заказ:</b> {title}")
+        assessment = (job.raw_data or {}).get("opportunity_assessment") or {}
+        task_summary = str(assessment.get("task_summary_ru") or "").strip()
+        if task_summary:
+            lines.append(f"<b>Суть задачи:</b> {html.escape(task_summary)}")
         if job.url:
             lines.append(f'<a href="{job.url}">Открыть проект</a>')
 

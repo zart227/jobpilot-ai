@@ -10,6 +10,7 @@ from app.db.session import AsyncSessionLocal
 from app.db.workflow_states import proposal_is_submitted
 from app.services.fl_ru_browser import is_fl_ru_order_closed_error, send_fl_ru_offer
 from app.services.weblancer_send import is_weblancer_order_closed_error, send_weblancer_offer
+from app.services.upwork_browser import send_upwork_offer
 from app.services.kwork_browser import (
     is_kwork_connects_limit_error,
     is_kwork_order_closed_error,
@@ -96,7 +97,10 @@ class ProposalSender:
                 if attempt_debug:
                     debug = {**attempt_debug, **debug}
             message = format_proposal_send_block_message(
-                reason, last_error=last_error, debug=debug
+                reason,
+                last_error=last_error,
+                debug=debug,
+                platform=(job.platform if job else debug.get("platform")),
             )
             debug.setdefault("block_reason", reason)
             return False, message, debug
@@ -129,7 +133,7 @@ class ProposalSender:
             await self._handle_send_failure(job_id, proposal_id, error, debug)
         else:
             logger.warning("Proposal delivery outcome requires reconciliation", job_id=job_id)
-            error = format_ambiguous_delivery_outcome(error, debug)
+            error = format_ambiguous_delivery_outcome(error, debug, platform=job.platform)
 
         if debug is not None:
             if debug.get("ambiguous"):
@@ -264,6 +268,15 @@ class ProposalSender:
             debug = dict(debug or {})
             debug["dry_run"] = False
             debug["platform"] = "weblancer"
+            if success:
+                return True, None, debug
+            return False, error, debug
+
+        if job.platform == "upwork" and job.url:
+            success, error, debug = await send_upwork_offer(job.url, content)
+            debug = dict(debug or {})
+            debug["dry_run"] = False
+            debug["platform"] = "upwork"
             if success:
                 return True, None, debug
             return False, error, debug
