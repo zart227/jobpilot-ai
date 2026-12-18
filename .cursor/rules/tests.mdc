@@ -1,0 +1,15 @@
+---
+description: pytest, изоляция интеграций и opt-in браузерных тестов
+globs: tests/**/*.py
+alwaysApply: false
+---
+
+# Тесты
+
+- Запуск из корня: `python -m pytest -q tests/test_<модуль>.py`. `asyncio_mode = auto`.
+- Обычный прогон остаётся unit-уровнем и не требует Postgres, Redis и ключей площадок.
+- Интеграция помечается причиной skip в `tests/conftest.py` и включается `JOBPILOT_INTEGRATION_TESTS=1`. База заканчивается на `_test`. `REDIS_URL`, `CELERY_BROKER_URL` и `CELERY_RESULT_BACKEND` используют Redis DB ≥ 2.
+- `JOBPILOT_WORKING_DATABASE_URL` в интеграциях не задавать. Фикстура `integration_test_database_env` его снимает.
+- Браузерный контракт: `JOBPILOT_BROWSER_TESTS=1` и локальная HTML-фикстура. Storage state, клиенты Telegram и рабочую базу в такой тест не передавать.
+- После подмены env вызывать `get_settings.cache_clear()`. Для dry-run в тесте явно задавать `PLATFORM_DRY_RUN`.
+- Новый регрессионный кейс класть рядом с существующим `tests/test_*.py` модуля, а не в отдельный скрипт.

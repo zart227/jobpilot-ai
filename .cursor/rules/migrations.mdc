@@ -1,0 +1,20 @@
+---
+description: Ревизии Alembic и идемпотентный upgrade
+globs: alembic/**/*.py
+alwaysApply: false
+---
+
+# Миграции
+
+- Имя файла и `revision`: `YYYYMMDD_NNNN`. `down_revision` — текущий head, одна линейная цепочка.
+- Уже применённую ревизию не редактировать. Изменение схемы — новая ревизия.
+- `upgrade` и `downgrade` сначала смотрят колонки через `inspect`. Повторный запуск на базе, где колонка уже есть, проходит без ошибки.
+- Модель в `app/db/models.py` и миграция меняются вместе.
+- На рабочую базу миграцию не накатывать из агентской сессии. Для существующей базы оператор запускает `scripts/migration_preflight.py`, затем `alembic upgrade head`.
+- Данные одобрений, send attempt и inbox в `downgrade` не удалять без явной необратимой ревизии, о которой сказано в docstring.
+
+```python
+columns = {column["name"] for column in inspector.get_columns("telegram_inbox_pending")}
+if "platform" not in columns:
+    op.add_column(...)
+```

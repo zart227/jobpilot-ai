@@ -1,0 +1,14 @@
+---
+description: Скрейперы Playwright, storage state и CDP Upwork
+globs: app/scrapers/**/*.py,app/services/*_browser.py,app/services/kwork_*.py,app/services/upwork_*.py,app/services/fl_ru_*.py,app/services/weblancer_*.py,scripts/export_upwork_session.py,scripts/start_upwork_chrome.ps1
+alwaysApply: false
+---
+
+# Браузеры и скрейперы
+
+- Новый источник: класс от `BaseScraper`, регистрация в `app/scrapers/registry.py`, имя в `ENABLED_SCRAPERS` и `.env.example`.
+- Сессия площадки — файл storage state в `data/`, путь из настроек. Файлы сессий и Chrome-профили в git не попадают.
+- Upwork из Docker Desktop подключается к CDP по IP хоста (`UPWORK_CDP_URL`). `host.docker.internal` в Host для этого Chrome не подходит.
+- Submit и отправка сообщения в чат стоят после проверки `platform_dry_run`. Боевой клик в тесте заменяется локальной фикстурой.
+- Локальный DOM-тест (`JOBPILOT_BROWSER_TESTS=1`) проверяет адаптер Playwright. Он не подтверждает текущий live DOM площадки.
+- В лог и в репозиторий не класть cookies, storage state JSON и пароли площадок.

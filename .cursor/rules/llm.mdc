@@ -1,0 +1,15 @@
+---
+description: Маршрутизация моделей simple, scoring и main, бесплатный каталог
+globs: app/llm/**/*.py,app/agents/**/*.py,app/schemas/llm_outputs.py
+alwaysApply: false
+---
+
+# LLM
+
+- Фильтр, обучение, сводки: `get_simple_llm_provider` (`ModelTask.SIMPLE`).
+- Скоринг: `get_scoring_llm_provider` (`ModelTask.SCORING`).
+- Отклики, правки и ответы клиенту: `get_llm_provider` (`ModelTask.MAIN`). Задачу на другой провайдер не переносить.
+- `auto` / `openrouter/free` выбирает модель каталога с нулевыми ценами. Суффикс `:free` бесплатность не доказывает. Явный id модели оператор задаёт сам, без автопроверки цены.
+- Fallback OpenRouter ведёт на Ollama (`OPENROUTER_FALLBACK_TO_OLLAMA`), на платный OpenAI в этой ветке не переключается. Платный fallback Ollama → OpenAI включается только при `OLLAMA_AUTO_FALLBACK`.
+- Эмбеддинги остаются на OpenAI и отдельном `OPENAI_API_KEY`.
+- Структуру ответа держать в `app/schemas/llm_outputs.py`. В лог писать имя модели и тип ошибки, не полный промпт и не текст отклика.

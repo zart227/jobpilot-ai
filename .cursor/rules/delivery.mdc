@@ -1,0 +1,20 @@
+---
+description: Одобрение, send attempt, inbox/outbox и статусы доставки
+globs: app/services/proposal_sender.py,app/services/job_pipeline.py,app/services/*_inbox.py,app/services/*_browser.py,app/services/kwork_conversation.py,app/services/inbox_approval.py,app/services/send_attempt*.py,app/services/submission_policy.py,app/services/notification_outbox.py,app/services/delivery_scope.py,app/services/approval_snapshot.py,app/services/review_reissue.py,app/telegram/**/*.py,app/db/status_transitions.py,app/db/workflow_states.py,app/db/send_attempt_states.py
+alwaysApply: false
+---
+
+# Доставка и одобрение
+
+- При `platform_dry_run` выходить до клика submit и писать `dry_run: true`. Статус результата — `simulated_sent`, не `sent`.
+- Повторная отправка на уже отправленный заказ идёт как правка существующего оффера (`submission_policy.py`), второй новый оффер не создаётся.
+- `unknown_result` и `needs_attention` сами в `confirmed_sent` не переводятся. Повторная отправка при неоднозначном результате запрещена; сверка — `send_attempt_reconcile`.
+- Outbox: одна карточка на `idempotency_key`. Таймаут или обрыв после `send_message` → `needs_attention`, без слепого resend. Источник входящих — таблица `inbound_messages`; JSON в `data/` только кэш.
+- Защищённые статусы из `JOB_PROTECTED_FROM_PIPELINE_OVERWRITE` пайплайн повторно не перезаписывает.
+- Текст в Telegram готовить через `app/utils/telegram_markdown.py`. Callback принимать только если pending совпадает с чатом и `message_id` (`pending_matches_callback`).
+- Снапшот одобренного текста (`approval_snapshot`) после подтверждения не подменять черновиком.
+
+```python
+if settings.platform_dry_run:
+    return {"dry_run": True, "platform": job.platform}
+```

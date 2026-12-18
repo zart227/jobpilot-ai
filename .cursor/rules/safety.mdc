@@ -1,0 +1,20 @@
+---
+description: Dry-run, статусы доставки, секреты, доступ API и Telegram, тестовая база
+alwaysApply: true
+---
+
+# Безопасность JobPilot
+
+Общий контракт — `AGENTS.md`. Здесь то, что нельзя нарушать в любой сессии.
+
+- Держать `PLATFORM_DRY_RUN=true`, пока оператор явно не принял live-отправку. Живые отклики и сообщения на Kwork, Upwork, FL.ru и Weblancer не отправлять.
+- `sent` и `simulated_sent` остаются разными статусами. `confirmed_sent` ставить только после подтверждения площадки.
+- Статусы брать из `app/db/workflow_states.py` и `app/db/send_attempt_states.py`. Переходы — только из `app/db/status_transitions.py`.
+- Текст на площадку уходит после одобрения в Telegram. Карточки `telegram_pending` и `telegram_inbox_pending` остаются в цепочке.
+- Data/control API требует `API_AUTH_TOKEN`. `API_AUTH_REQUIRED=false` сам по себе доступ не открывает.
+- Telegram-действия пропускать через `is_authorized_telegram`. В группе обязателен `TELEGRAM_ADMIN_USER_ID`.
+- В логи — id, статусы, коды и preview ≤ 120 символов. Секреты, cookies, storage state и полный текст отклика или переписки закрывает `app/utils/log_scrubber.py`.
+- Не коммитить `.env`, `data/cursor_bridge.env`, сессии браузера, Chrome-профили, signoff и `data/acceptance-evidence/`.
+- Cursor bridge слушает `127.0.0.1`. Порт `19247` снаружи хоста не публиковать.
+- Интеграции: база `*_test`, Redis DB ≥ 2, `JOBPILOT_INTEGRATION_TESTS=1`. Рабочую `jobpilot_ai` и брокер DB 0/1 под тесты не подставлять.
+- Рабочий `.env`, контейнеры и миграции рабочей базы менять только по явной просьбе.

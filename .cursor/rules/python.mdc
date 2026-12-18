@@ -1,0 +1,19 @@
+---
+description: Стиль Python 3.12, настройки, логи и ruff
+globs: app/**/*.py,scripts/**/*.py
+alwaysApply: false
+---
+
+# Python
+
+- Python 3.12. Ruff: длина строки 100, `target-version = py312`. Проверка: `python -m ruff check app tests`.
+- В новом модуле первая строка — `from __future__ import annotations`.
+- Настройки читать через `get_settings()` / `Settings`. Новое поле: `Field(..., alias="ENV_NAME")` и строка в `.env.example`. В тестах после `monkeypatch.setenv` вызывать `get_settings.cache_clear()`.
+- Логи — `structlog.get_logger(__name__)`. Поля лога без секретов и без полного текста отклика или переписки.
+- Сессия БД — async SQLAlchemy из `app/db/session.py`. Схему менять миграцией Alembic, не правкой только модели.
+- Исключения ловить конкретные. Голый `except` и пустой `pass` в новом коде не добавлять, даже если ruff пока игнорирует `BLE001` и `S110`.
+- Публичные функции сервисов и переходы статусов коротко документировать, зачем существует ограничение.
+
+```python
+logger.info("proposal queued", job_id=str(job.id), status=job.status)
+```
