@@ -15,6 +15,7 @@ from app.llm.errors import format_llm_error_message
 from app.services.dev_agent_audit import read_recent_dev_agent_logs
 from app.services.dev_agent_service import DevAgentConfigurationError, docker_bridge_hint
 from app.telegram.access import is_admin_chat_message as is_admin_chat
+from app.utils.telegram_markdown import markdown_to_telegram_html, split_telegram_messages
 
 if TYPE_CHECKING:
     from app.services.dev_agent_service import DevAgentService
@@ -26,17 +27,6 @@ TELEGRAM_MAX_MESSAGE = 4096
 
 class DevAgentState(StatesGroup):
     active = State()
-
-
-def split_telegram_messages(text: str, limit: int = TELEGRAM_MAX_MESSAGE) -> list[str]:
-    if len(text) <= limit:
-        return [text]
-    chunks: list[str] = []
-    offset = 0
-    while offset < len(text):
-        chunks.append(text[offset : offset + limit])
-        offset += limit
-    return chunks
 
 
 def register_dev_agent_handlers(router: Router, dev_agent: DevAgentService | None) -> None:
@@ -167,8 +157,9 @@ def register_dev_agent_handlers(router: Router, dev_agent: DevAgentService | Non
             header = "⚠️ Агент завершил с ошибкой"
 
         body = result.text.strip() or "(пустой ответ)"
+        body_html = markdown_to_telegram_html(body)
         footer = f"\n\n<i>run: {html.escape(result.run_id[:12])}…</i>"
-        reply = f"<b>{header}</b>\n\n{html.escape(body)}{footer}"
+        reply = f"<b>{header}</b>\n\n{body_html}{footer}"
 
         parts = split_telegram_messages(reply)
         await progress.edit_text(parts[0], parse_mode="HTML")
