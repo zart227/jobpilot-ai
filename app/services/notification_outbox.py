@@ -9,6 +9,7 @@ from typing import Any, Literal
 import structlog
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import Settings, get_settings
 from app.db.models import InboundMessage, NotificationOutbox, TelegramInboxPending, TelegramPending
@@ -113,8 +114,22 @@ async def _claim_batch(
     return claimed
 
 
+def _store_review_message_ids(
+    row: NotificationOutbox, review_message_ids: list[int] | None
+) -> None:
+    if not review_message_ids:
+        return
+    payload = dict(row.payload or {})
+    payload["review_message_ids"] = [int(item) for item in review_message_ids]
+    row.payload = payload
+    flag_modified(row, "payload")
+
+
 async def _mark_delivery_success(
-    outbox_id: uuid.UUID, telegram_message_id: int, claim_token: uuid.UUID
+    outbox_id: uuid.UUID,
+    telegram_message_id: int,
+    claim_token: uuid.UUID,
+    review_message_ids: list[int] | None = None,
 ) -> bool:
     async with AsyncSessionLocal() as session:
         row = await session.get(NotificationOutbox, outbox_id, with_for_update=True)
@@ -127,6 +142,7 @@ async def _mark_delivery_success(
         row.claim_owner = None
         row.claim_token = None
         row.claim_expires_at = None
+        _store_review_message_ids(row, review_message_ids)
 
         if row.reference_type == "telegram_inbox_pending":
             pending = await session.get(TelegramInboxPending, row.reference_id)
@@ -194,6 +210,7 @@ async def _mark_delivery_success_commit_failure(
     telegram_message_id: int,
     error: str,
     claim_token: uuid.UUID,
+    review_message_ids: list[int] | None = None,
 ) -> bool:
     """Telegram may have delivered the card while DB commit failed — no auto resend."""
     async with AsyncSessionLocal() as session:
@@ -207,6 +224,7 @@ async def _mark_delivery_success_commit_failure(
         row.claim_token = None
         row.claim_expires_at = None
         row.next_attempt_at = None
+        _store_review_message_ids(row, review_message_ids)
         if row.reference_type == "telegram_pending":
             pending = await session.get(TelegramPending, row.reference_id)
             if pending and pending.message_id is None:
@@ -243,7 +261,9 @@ async def _send_outbox_row(bot, row: NotificationOutbox) -> bool:
             row.chat_id, text, parse_mode="HTML", disable_web_page_preview=True
         )
         try:
-            finalized = await _mark_delivery_success(row.id, message.message_id, row.claim_token)
+            finalized = await _mark_delivery_success(
+                row.id, message.message_id, row.claim_token, [message.message_id]
+            )
             if not finalized:
                 logger.warning(
                     "Ops alert sent after claim was lost; manual review required",
@@ -253,7 +273,11 @@ async def _send_outbox_row(bot, row: NotificationOutbox) -> bool:
             return finalized
         except SQLAlchemyError as exc:
             await _mark_delivery_success_commit_failure(
-                row.id, message.message_id, str(exc), row.claim_token
+                row.id,
+                message.message_id,
+                str(exc),
+                row.claim_token,
+                [message.message_id],
             )
             raise
 
@@ -269,20 +293,22 @@ async def _send_outbox_row(bot, row: NotificationOutbox) -> bool:
         raise ValueError("Legacy approval notification requires a fresh full-text review")
 
     sent_parts = 0
+    review_message_ids: list[int] = []
 
-    async def send(text, **kwargs):
+    async def send(part, **kwargs):
         nonlocal sent_parts
         if not await _claim_is_active(row.id, row.claim_token):
             raise OutboxClaimLost("notification claim lost before Telegram request")
         try:
             result = await bot.send_message(
-                row.chat_id, text, disable_web_page_preview=True, **kwargs
+                row.chat_id, part, disable_web_page_preview=True, **kwargs
             )
         except Exception as exc:
             if sent_parts:
                 raise PartialNotificationDelivery(str(exc)) from exc
             raise
         sent_parts += 1
+        review_message_ids.append(result.message_id)
         return result
 
     content = payload.get("review_content")
@@ -316,7 +342,9 @@ async def _send_outbox_row(bot, row: NotificationOutbox) -> bool:
             markup=markup,
         )
     try:
-        finalized = await _mark_delivery_success(row.id, message.message_id, row.claim_token)
+        finalized = await _mark_delivery_success(
+            row.id, message.message_id, row.claim_token, review_message_ids
+        )
         if not finalized:
             logger.warning(
                 "Notification sent after claim was lost; manual review required",
@@ -325,7 +353,7 @@ async def _send_outbox_row(bot, row: NotificationOutbox) -> bool:
         return finalized
     except SQLAlchemyError as exc:
         await _mark_delivery_success_commit_failure(
-            row.id, message.message_id, str(exc), row.claim_token
+            row.id, message.message_id, str(exc), row.claim_token, review_message_ids
         )
         raise
 

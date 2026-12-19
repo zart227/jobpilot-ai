@@ -94,6 +94,8 @@ async def load_send_attempt_operator_context(
         debug = dict(attempt.platform_response or {})
         if attempt.last_error and not debug.get("reason"):
             debug.setdefault("reason", attempt.last_error)
+        if attempt.next_attempt_at is not None:
+            debug["next_attempt_at"] = attempt.next_attempt_at.isoformat()
         return attempt.last_error, debug
 
 ClaimAction = Literal["proceed", "already_sent", "blocked", "unchanged"]
@@ -424,6 +426,11 @@ async def finalize_send_attempt(
         attempt.claim_owner = None
         attempt.claim_expires_at = None
         attempt.last_error = (error or "")[:2000] if error else None
+        confirmed_proposal_id = (
+            attempt.proposal_id
+            if success and attempt.kind == ATTEMPT_KIND_PROPOSAL
+            else None
+        )
         if platform_response:
             attempt.platform_response = platform_response
 
@@ -471,6 +478,10 @@ async def finalize_send_attempt(
                     platform_response=platform_response,
                 )
             return False
+        if confirmed_proposal_id:
+            from app.telegram.review_sent_mark import mark_confirmed_proposal_review
+
+            await mark_confirmed_proposal_review(confirmed_proposal_id, settings)
         return True
 
 

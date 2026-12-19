@@ -24,25 +24,33 @@ def split_review_text(content: str, limit: int = 3000) -> list[str]:
     return chunks
 
 
-async def send_full_review(send, *, content: str, reference: str, heading: str, markup):
+def review_parts(content: str, reference: str, heading: str) -> list[str]:
+    """Plain-text bubbles of one review pack, in send order.
+
+    The exact outbound body stays inside the «Точный текст» parts. A later
+    delivery mark is appended to a copy of these strings and must not be folded
+    back into ``content``.
+    """
     if not isinstance(content, str) or not content.strip():
         raise ValueError("No outbound text to review")
     chunks = split_review_text(content)
     digest = hashlib.sha256(content.encode()).hexdigest()
-    # Plain text avoids HTML/Markdown normalization, broken escaping and truncation.
-    for header_chunk in split_review_text(heading):
-        await send(header_chunk, parse_mode=None, reply_markup=None)
+    parts = list(split_review_text(heading))
+    total = len(chunks)
     for number, chunk in enumerate(chunks, 1):
-        await send(
-            f"Точный текст • {reference} • часть {number}/{len(chunks)}\n\n{chunk}",
-            parse_mode=None,
-            reply_markup=None,
-        )
-    return await send(
+        parts.append(f"Точный текст • {reference} • часть {number}/{total}\n\n{chunk}")
+    parts.append(
         f"Подтверждение • {reference}\n"
-        f"Показан весь текст: {len(content)} символов, частей: {len(chunks)}.\n"
+        f"Показан весь текст: {len(content)} символов, частей: {total}.\n"
         f"SHA-256: {digest}\n"
-        "Одобрение относится к тексту и параметрам выше.",
-        parse_mode=None,
-        reply_markup=markup,
+        "Одобрение относится к тексту и параметрам выше."
     )
+    return parts
+
+
+async def send_full_review(send, *, content: str, reference: str, heading: str, markup):
+    parts = review_parts(content, reference, heading)
+    # Plain text avoids HTML/Markdown normalization, broken escaping and truncation.
+    for part in parts[:-1]:
+        await send(part, parse_mode=None, reply_markup=None)
+    return await send(parts[-1], parse_mode=None, reply_markup=markup)

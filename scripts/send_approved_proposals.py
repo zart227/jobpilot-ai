@@ -14,6 +14,7 @@ import random
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.db.models import Job, Proposal, TelegramPending
@@ -22,6 +23,7 @@ from app.services.kwork_browser import is_kwork_connects_limit_error, is_kwork_o
 from app.services.kwork_pause import get_kwork_pause_reason
 from app.services.proposal_sender import ProposalSender
 from app.telegram.bot import format_send_outcome_message
+from app.telegram.review_sent_mark import mark_proposal_review_in_chat
 from app.utils.formatting import extract_site_order_id
 from app.utils.proxy import send_telegram_message
 
@@ -190,6 +192,16 @@ async def main() -> None:
         except Exception as exc:
             notify_fail_count += 1
             print(f"  ⚠️ Telegram: {exc}")
+
+        if success:
+            try:
+                await mark_proposal_review_in_chat(
+                    settings.telegram_bot_token,
+                    proposal_id,
+                    settings=settings,
+                )
+            except SQLAlchemyError as exc:
+                print(f"  ⚠️ пометка в чате: {exc}")
 
         if index < len(items) and not stop_batch:
             if args.delay > 0:

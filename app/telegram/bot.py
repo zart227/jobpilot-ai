@@ -73,6 +73,7 @@ from app.utils.delivery_errors import (
     SEND_ATTEMPT_BLOCK_REASONS,
     format_proposal_send_block_message,
     humanize_kwork_browser_error,
+    humanize_upwork_browser_error,
 )
 from app.utils.formatting import (
     KWORK_MAX_OFFER_CHARS,
@@ -122,12 +123,9 @@ def _order_id_html_line(job: Job | None) -> str:
 
 
 def _platform_display_name(platform: str | None) -> str:
-    return {
-        "kwork": "Kwork",
-        "upwork": "Upwork",
-        "fl_ru": "FL.ru",
-        "weblancer": "Weblancer",
-    }.get(platform or "", platform or "площадку")
+    from app.telegram.review_sent_mark import platform_label
+
+    return platform_label(platform)
 
 
 def _send_progress_answer(platform: str | None) -> str:
@@ -551,6 +549,51 @@ def _pending_allows_send_retry(pending: TelegramPending) -> bool:
     return pending.status in ("approved", "edited")
 
 
+async def _mark_successful_review(
+    callback: CallbackQuery,
+    pending_id: str,
+    send_debug: dict[str, Any] | None,
+    *,
+    messages: list[tuple[int, str]] | None = None,
+    edited: bool = False,
+) -> None:
+    """Append the emoji delivery line to every bubble of this review pack."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.telegram.review_sent_mark import mark_chat_messages, resolve_review_mark
+
+    message = callback.message
+    if message is None or callback.bot is None:
+        return
+    try:
+        pending_uuid = uuid.UUID(pending_id)
+        simulated, label, stored = await resolve_review_mark(pending_uuid, send_debug)
+    except (ValueError, SQLAlchemyError) as exc:
+        logger.warning(
+            "review sent mark lookup failed",
+            pending_id=pending_id,
+            error=str(exc)[:200],
+        )
+        return
+    if not edited and (send_debug or {}).get("offer_action") == "updated":
+        edited = True
+    pack = messages
+    if not pack and stored and any(mid == message.message_id for mid, _ in stored):
+        pack = stored
+    if not pack and message.text:
+        pack = [(message.message_id, message.text)]
+    if not pack:
+        return
+    await mark_chat_messages(
+        callback.bot,
+        message.chat.id,
+        pack,
+        simulated=simulated,
+        platform_label=label,
+        edited=edited,
+    )
+
+
 def format_send_outcome_message(
     job: Job | None,
     *,
@@ -772,12 +815,6 @@ def format_kwork_failure_message(
         content_file = debug.get("content_file")
         if content_file:
             parts.append(f"\n\n<b>Текст отклика:</b> <code>{html.escape(str(content_file))}</code>")
-        steps = debug.get("steps")
-        if steps:
-            step_lines = "\n".join(
-                f"{index}. {html.escape(str(step))}" for index, step in enumerate(steps, 1)
-            )
-            parts.append(f"\n\n<b>Шаги до ошибки:</b>\n{step_lines}")
         debug_file = debug.get("debug_file")
         screenshot = debug.get("screenshot")
         if debug_file or screenshot:
@@ -787,15 +824,6 @@ def format_kwork_failure_message(
             if screenshot:
                 parts.append(f"\nСкрин: <code>{html.escape(str(screenshot))}</code>")
 
-    parts.append(
-        "\n\nЧастые причины:\n"
-        "1. Нет кворка с портфолио в нужной рубрике (SaaS/сайты)\n"
-        "2. Не пройден урок по работе на Бирже\n"
-        "3. Профиль продавца не подтверждён — kwork.ru/seller\n"
-        "4. Сессия устарела — пересохраните data/kwork_session.json\n"
-        "5. Заказ закрыт или форма отклика недоступна\n\n"
-        "Логи: docker compose logs telegram-bot --tail=50"
-    )
     text = "".join(parts)
     if len(text) > 4096:
         return text[:4093] + "..."
@@ -874,13 +902,30 @@ def format_upwork_failure_message(
             if screenshot:
                 parts.append(f"\nСкрин: <code>{html.escape(str(screenshot))}</code>")
 
-    parts.append(
-        "\n\n<b>Что делать:</b>\n"
-        "1. Проверьте, ушёл ли отклик в Upwork → раздел «Мои предложения»\n"
-        "2. Если сессия устарела — python scripts/export_upwork_session.py\n"
-        "3. Если отклика нет — нажмите «Повторить» на карточке\n\n"
-        "Логи: docker compose logs telegram-bot --tail=50"
+    raw_error = " ".join(
+        str(part)
+        for part in (
+            send_error,
+            (debug or {}).get("reason"),
+            (debug or {}).get("last_error"),
+        )
+        if part
     )
+    if humanize_upwork_browser_error(raw_error):
+        parts.append(
+            "\n\n<b>Что делать:</b>\n"
+            "1. Запустите Chrome: <code>.\\scripts\\start_upwork_chrome.ps1</code>\n"
+            "2. Когда пауза кончится, нажмите «Повторить»\n\n"
+            "Логи: docker compose logs telegram-bot --tail=50"
+        )
+    else:
+        parts.append(
+            "\n\n<b>Что делать:</b>\n"
+            "1. Проверьте, ушёл ли отклик в Upwork → раздел «Мои предложения»\n"
+            "2. Если сессия устарела — python scripts/export_upwork_session.py\n"
+            "3. Если отклика нет — нажмите «Повторить» на карточке\n\n"
+            "Логи: docker compose logs telegram-bot --tail=50"
+        )
     text = "".join(parts)
     if len(text) > 4096:
         return text[:4093] + "..."
@@ -1127,6 +1172,8 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
                     )
         except Exception:
             logger.warning("Failed to update retry keyboard", pending_id=pending_id)
+        if success:
+            await _mark_successful_review(callback, pending_id, send_debug)
 
     @dp.callback_query(F.data.startswith("approve:"))
     async def handle_approve(callback: CallbackQuery) -> None:
@@ -1279,20 +1326,34 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
 
         summary = proposal_task_summary(job)
         summary_line = f"Суть задачи: {summary[:500]}\n" if summary else ""
-        preview_message = await send_full_review(
-            message.answer,
-            content=after,
-            reference=pending_id,
-            heading=f"Отредактированный отклик • заказ {order_id or job_id}.\n"
+        review_heading = (
+            f"Отредактированный отклик • заказ {order_id or job_id}.\n"
             f"{summary_line}"
             f"{proposal_terms_line(job, review_parameters)}.\n"
             f"{review_parameters['url'] or ''}\n"
-            f"Правка: {instruction[:1000]}",
+            f"Правка: {instruction[:1000]}"
+        )
+        review_message_ids: list[int] = []
+
+        async def _send_preview(text, **kwargs):
+            sent = await message.answer(text, **kwargs)
+            review_message_ids.append(sent.message_id)
+            return sent
+
+        preview_message = await send_full_review(
+            _send_preview,
+            content=after,
+            reference=pending_id,
+            heading=review_heading,
             markup=edit_preview_keyboard(
                 pending_id, platform=data.get("platform") or job.get("platform")
             ),
         )
-        await state.update_data(**edit_preview_binding(preview_message, after))
+        await state.update_data(
+            review_message_ids=review_message_ids,
+            review_heading=review_heading,
+            **edit_preview_binding(preview_message, after),
+        )
 
     @dp.callback_query(F.data.startswith("edit_more:"))
     async def handle_edit_more(callback: CallbackQuery, state: FSMContext) -> None:
@@ -1340,6 +1401,8 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
         proposal_id = data["proposal_id"]
         new_content = data.get("draft_content") or ""
         edit_steps = list(data.get("edit_steps") or [])
+        preview_ids = data.get("review_message_ids")
+        preview_heading = data.get("review_heading")
 
         if not new_content.strip():
             await callback.answer("Пустой отклик", show_alert=True)
@@ -1444,6 +1507,22 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
             parse_mode="HTML" if not success else None,
             disable_web_page_preview=not success,
         )
+        if success:
+            from app.telegram.review_sent_mark import pack_from_parts
+
+            preview_messages = pack_from_parts(
+                new_content,
+                pending_id,
+                preview_heading if isinstance(preview_heading, str) else None,
+                preview_ids if isinstance(preview_ids, list) else None,
+            )
+            await _mark_successful_review(
+                callback,
+                pending_id,
+                send_debug,
+                messages=preview_messages,
+                edited=True,
+            )
 
     async def _process_approval(
         callback: CallbackQuery,
@@ -1564,6 +1643,8 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
             parse_mode="HTML" if not success else None,
             disable_web_page_preview=not success,
         )
+        if success:
+            await _mark_successful_review(callback, pending_id, send_debug)
         if not success and action in ("approved", "edited"):
             async with AsyncSessionLocal() as session:
                 pending_row = await session.get(TelegramPending, uuid.UUID(pending_id))

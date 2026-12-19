@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 from app.telegram.bot import (
     format_send_outcome_message,
     format_upwork_failure_message,
@@ -43,6 +45,26 @@ def test_upwork_failure_message_shows_steps_and_link() -> None:
     assert "Открыть на Upwork" in text
     assert "Kwork" not in text
     assert "Отправка отклика на Upwork не подтверждена" in text
+
+
+def test_upwork_failure_explains_backoff_and_cdp() -> None:
+    moment = datetime.now(UTC) + timedelta(seconds=180)
+    text = format_upwork_failure_message(
+        None,
+        "backoff",
+        {
+            "platform": "upwork",
+            "job_url": "https://www.upwork.com/jobs/Foo_~022133/",
+            "reason": (
+                "BrowserType.connect_over_cdp: connect ECONNREFUSED 192.168.65.254:9222"
+            ),
+            "next_attempt_at": moment.isoformat(),
+        },
+    )
+    assert "backoff" not in text
+    assert "порт отладки 9222" in text
+    assert "start_upwork_chrome.ps1" in text
+    assert "export_upwork_session.py" not in text
 
 
 def test_unknown_result_block_message_uses_upwork_label() -> None:

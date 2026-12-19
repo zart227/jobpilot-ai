@@ -88,13 +88,19 @@ async def _confirm_reconciled_send(
         attempt.status = ATTEMPT_CONFIRMED_SENT
         attempt.last_error = None
         await _apply_confirmed_send(session, attempt)
+        kind = attempt.kind
+        proposal_id = attempt.proposal_id
         await session.commit()
         logger.info(
             "Send attempt reconciled to confirmed_sent",
             attempt_id=str(attempt_id),
             source=source,
-            kind=attempt.kind,
+            kind=kind,
         )
+        if kind == ATTEMPT_KIND_PROPOSAL and proposal_id:
+            from app.telegram.review_sent_mark import mark_confirmed_proposal_review
+
+            await mark_confirmed_proposal_review(proposal_id)
         return True
 
 

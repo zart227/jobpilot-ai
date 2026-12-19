@@ -1,5 +1,6 @@
 """Shared heuristics for ambiguous network/platform delivery failures."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 SEND_ATTEMPT_BLOCK_REASONS = frozenset(
@@ -11,6 +12,7 @@ SEND_ATTEMPT_BLOCK_REASONS = frozenset(
         "snapshot_mismatch",
         "idempotency_conflict",
         "new_offer_after_sent",
+        "backoff",
     }
 )
 
@@ -95,6 +97,23 @@ def format_proposal_send_block_message(
     if reason == "new_offer_after_sent":
         return "Нельзя создать новый отклик: по этому заказу отправка уже учтена."
 
+    if reason == "backoff":
+        detail = (
+            humanize_upwork_browser_error(last_error)
+            or humanize_kwork_browser_error(last_error)
+            or _first_error_line(last_error)
+        )
+        if _backoff_still_waiting(debug.get("next_attempt_at")):
+            lead = (
+                "Пауза между попытками ещё не прошла. "
+                f"Нажмите «Повторить» {_retry_wait_phrase(debug.get('next_attempt_at'))}."
+            )
+        else:
+            lead = "Пауза между попытками уже прошла. Нажмите «Повторить»."
+        if detail and detail not in lead:
+            return f"{lead} Прошлая ошибка: {detail}"
+        return lead
+
     human = humanize_kwork_browser_error(last_error) if last_error else None
     if human:
         return human
@@ -131,6 +150,56 @@ def format_ambiguous_delivery_outcome(
     return (
         "Не удалось подтвердить отправку. Повторите — это похоже на временный сбой браузера или сети."
     )
+
+
+def _first_error_line(error: str | None) -> str | None:
+    if not error:
+        return None
+    line = error.strip().splitlines()[0].strip()
+    return line[:240] or None
+
+
+def _parse_attempt_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=UTC)
+    return moment
+
+
+def _backoff_still_waiting(value: Any) -> bool:
+    moment = _parse_attempt_time(value)
+    if moment is None:
+        return True
+    return moment > datetime.now(UTC)
+
+
+def _retry_wait_phrase(value: Any) -> str:
+    moment = _parse_attempt_time(value)
+    if moment is None:
+        return "через несколько минут"
+    remaining = int((moment - datetime.now(UTC)).total_seconds())
+    if remaining <= 0:
+        return "сейчас"
+    minutes = max(1, (remaining + 59) // 60)
+    return f"через {minutes} мин"
+
+
+def humanize_upwork_browser_error(error: str | None) -> str | None:
+    """Operator text when Upwork Chrome's debug port is unreachable."""
+    if not error:
+        return None
+    lowered = error.lower()
+    if "connect_over_cdp" in lowered or ("econnrefused" in lowered and "9222" in lowered):
+        return (
+            "Chrome для Upwork не запущен или не слушает порт отладки 9222. "
+            "Отклик до формы не дошёл."
+        )
+    return None
 
 
 def humanize_kwork_browser_error(error: str | None) -> str | None:
