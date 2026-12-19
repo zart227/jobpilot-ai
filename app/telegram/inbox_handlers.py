@@ -77,6 +77,65 @@ async def _safe_clear_reply_markup(message) -> None:
             raise
 
 
+async def _mark_inbox_review(
+    callback: CallbackQuery,
+    pending_id: str,
+    *,
+    success: bool = False,
+    skipped: bool = False,
+    edited: bool = False,
+) -> None:
+    """Put the same emoji status line on Kwork and Upwork inbox review cards."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.config import get_settings
+    from app.telegram.review_sent_mark import (
+        failed_mark_line,
+        mark_chat_messages,
+        resolve_inbox_review_mark,
+        sent_mark_line,
+        skipped_mark_line,
+    )
+
+    message = callback.message
+    if message is None or callback.bot is None:
+        return
+    try:
+        label, stored = await resolve_inbox_review_mark(uuid.UUID(pending_id))
+    except (ValueError, SQLAlchemyError) as exc:
+        logger.warning(
+            "inbox review mark lookup failed",
+            pending_id=pending_id,
+            error=str(exc)[:200],
+        )
+        return
+    if skipped:
+        line = skipped_mark_line(label)
+        simulated = False
+    elif success:
+        simulated = bool(get_settings().platform_dry_run)
+        line = sent_mark_line(simulated=simulated, platform_label=label, edited=edited)
+    else:
+        simulated = False
+        line = failed_mark_line(label)
+    pack = stored
+    if pack and not any(mid == message.message_id for mid, _ in pack) and message.text:
+        pack = [*pack, (message.message_id, message.text)]
+    if not pack and message.text:
+        pack = [(message.message_id, message.text)]
+    if not pack:
+        return
+    await mark_chat_messages(
+        callback.bot,
+        message.chat.id,
+        pack,
+        simulated=simulated,
+        platform_label=label,
+        edited=edited,
+        line=line,
+    )
+
+
 def register_inbox_handlers(router: Router) -> None:
     @router.callback_query(F.data.startswith("inbox_approve:"))
     async def handle_inbox_approve(callback: CallbackQuery) -> None:
@@ -107,6 +166,7 @@ def register_inbox_handlers(router: Router) -> None:
         await callback.message.edit_reply_markup(reply_markup=None)
         await callback.answer("⏭ Пропущено")
         await callback.message.answer(f"Ответ клиенту {username} пропущен.")
+        await _mark_inbox_review(callback, pending_id, skipped=True)
 
     @router.callback_query(F.data.startswith("inbox_edit:"))
     async def handle_inbox_edit(callback: CallbackQuery, state: FSMContext) -> None:
@@ -441,8 +501,10 @@ async def _send_inbox_reply(
         await callback.message.answer(
             f"✅ JobPilot AI: {label} отправлен клиенту {username} на {platform_label}."
         )
+        await _mark_inbox_review(callback, pending_id, success=True, edited=edited)
     else:
         await callback.message.answer(
             format_inbox_send_failure(username, error),
             parse_mode=ParseMode.HTML,
         )
+        await _mark_inbox_review(callback, pending_id, success=False)

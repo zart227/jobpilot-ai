@@ -15,6 +15,12 @@ import structlog
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
 from app.config import get_settings
+from app.services.upwork_connects import (
+    CONNECTS_HISTORY_URL,
+    parse_upwork_connects_remaining,
+    save_upwork_connects_remaining,
+    upwork_connects_fields,
+)
 from app.utils.developer_profile import resolve_developer_profile
 from app.utils.proxy import get_proxy_candidates, mask_proxy
 from app.utils.storage_state import save_browser_storage_state
@@ -1207,13 +1213,15 @@ async def _submit_proposal(
         await page.wait_for_timeout(4000)
         body = (await page.inner_text("body") or "").lower()
         if any(marker in body for marker in SUCCESS_MARKERS):
-            return True, None, {
+            debug = {
                 "job_url": job_url,
                 "steps": steps,
                 "offer_action": "created",
                 "dry_run": False,
                 "platform": "upwork",
             }
+            debug.update(await attach_upwork_connects_to_debug(page))
+            return True, None, debug
         screenshot = await _save_debug_screenshot(page, "submit_unconfirmed")
         validation_errors = await _read_upwork_validation_errors(page)
         invalid_fields = await _collect_upwork_invalid_fields(page)
@@ -1251,6 +1259,56 @@ async def _submit_proposal(
             "screenshot": screenshot,
             "exception_type": type(exc).__name__,
         }
+
+
+async def read_upwork_connects_from_page(page: Page) -> int | None:
+    """Read leftover Connects from the current page or the Connects history."""
+    try:
+        remaining = parse_upwork_connects_remaining(await page.inner_text("body") or "")
+    except Exception as exc:
+        logger.warning("Upwork connects read failed", error=type(exc).__name__)
+        remaining = None
+    if remaining is not None and "connects/history" in (page.url or ""):
+        return remaining
+    try:
+        await page.goto(CONNECTS_HISTORY_URL, wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(2500)
+        remaining = parse_upwork_connects_remaining(await page.inner_text("body") or "")
+    except Exception as exc:
+        logger.warning("Upwork connects history read failed", error=type(exc).__name__)
+        return remaining
+    return remaining
+
+
+async def attach_upwork_connects_to_debug(page: Page) -> dict[str, int]:
+    remaining = await read_upwork_connects_from_page(page)
+    if remaining is None:
+        return {}
+    save_upwork_connects_remaining(remaining)
+    logger.info("Upwork connects remaining", connects_remaining=remaining)
+    return upwork_connects_fields(remaining)
+
+
+async def probe_upwork_connects_remaining() -> int | None:
+    """Open Connects history in the saved session and cache the leftover balance."""
+    settings = get_settings()
+    playwright: Playwright | None = None
+    browser: Browser | None = None
+    try:
+        playwright, browser, page = await launch_browser()
+        if not await login(page, settings.upwork_email, settings.upwork_password):
+            logger.warning("Upwork connects probe skipped, login failed")
+            return None
+        remaining = await read_upwork_connects_from_page(page)
+        if remaining is not None:
+            save_upwork_connects_remaining(remaining)
+        return remaining
+    except Exception as exc:
+        logger.warning("Upwork connects probe failed", error=type(exc).__name__)
+        return None
+    finally:
+        if playwright is not None and browser is not None:
+            await close_browser(playwright, browser)
 
 
 async def send_upwork_offer(

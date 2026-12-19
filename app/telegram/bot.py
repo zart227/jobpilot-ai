@@ -149,6 +149,8 @@ def _resolve_send_platform(
             return "weblancer"
         if "kwork.ru" in url_s:
             return "kwork"
+        if "upwork.com" in url_s:
+            return "upwork"
     err = (send_error or "").lower()
     if "fl.ru" in err or "fl_ru" in err:
         return "fl_ru"
@@ -186,6 +188,16 @@ def format_platform_success_message(
                 int(remaining) if remaining is not None else None,
                 int(total) if total is not None else None,
             )
+            if balance:
+                lines.append(f"\n{balance}.")
+    elif (platform or (job.platform if job else None)) == "upwork":
+        remaining = (send_debug or {}).get("connects_remaining")
+        if remaining is None:
+            from app.services.upwork_connects import load_upwork_connects_remaining
+
+            remaining = load_upwork_connects_remaining()
+        if remaining is not None:
+            balance = format_connects_balance_line(int(remaining))
             if balance:
                 lines.append(f"\n{balance}.")
 
@@ -556,8 +568,10 @@ async def _mark_successful_review(
     *,
     messages: list[tuple[int, str]] | None = None,
     edited: bool = False,
+    line: str | None = None,
+    skipped: bool = False,
 ) -> None:
-    """Append the emoji delivery line to every bubble of this review pack."""
+    """Append the emoji status line to every bubble of this review pack."""
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.telegram.review_sent_mark import mark_chat_messages, resolve_review_mark
@@ -577,6 +591,10 @@ async def _mark_successful_review(
         return
     if not edited and (send_debug or {}).get("offer_action") == "updated":
         edited = True
+    if skipped:
+        from app.telegram.review_sent_mark import skipped_mark_line
+
+        line = skipped_mark_line(label)
     pack = messages
     if not pack and stored and any(mid == message.message_id for mid, _ in stored):
         pack = stored
@@ -591,7 +609,21 @@ async def _mark_successful_review(
         simulated=simulated,
         platform_label=label,
         edited=edited,
+        line=line,
     )
+
+
+def _review_failure_mark_line(
+    job: Job | None,
+    send_error: str | None,
+    send_debug: dict[str, Any] | None,
+) -> str:
+    from app.telegram.review_sent_mark import closed_mark_line, failed_mark_line
+
+    label = _platform_display_name(_resolve_send_platform(job, send_debug, send_error))
+    if _send_outcome_is_order_closed(send_error, send_debug):
+        return closed_mark_line(label)
+    return failed_mark_line(label)
 
 
 def format_send_outcome_message(
@@ -1107,14 +1139,28 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
                         await callback.message.edit_reply_markup(reply_markup=None)
                     except Exception:
                         pass
+                    closed_platform = _platform_display_name(
+                        job.platform if job else (send_debug or {}).get("platform")
+                    )
                     await callback.answer(
-                        "Заказ на Kwork уже закрыт — повтор не имеет смысла",
+                        f"Заказ на {closed_platform} уже закрыт — повтор не имеет смысла",
                         show_alert=True,
                     )
                     await callback.message.answer(
-                        format_kwork_order_closed_message(job, send_error, send_debug),
+                        format_send_outcome_message(
+                            job,
+                            success=False,
+                            send_error=send_error,
+                            send_debug=send_debug,
+                        ),
                         parse_mode=ParseMode.HTML,
                         disable_web_page_preview=True,
+                    )
+                    await _mark_successful_review(
+                        callback,
+                        pending_id,
+                        send_debug,
+                        line=_review_failure_mark_line(job, send_error, send_debug),
                     )
                     return
                 if pending.status == "skipped":
@@ -1174,6 +1220,23 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
             logger.warning("Failed to update retry keyboard", pending_id=pending_id)
         if success:
             await _mark_successful_review(callback, pending_id, send_debug)
+        else:
+            await _mark_successful_review(
+                callback,
+                pending_id,
+                send_debug,
+                line=_review_failure_mark_line(job, send_error, send_debug),
+            )
+            if not _send_outcome_is_order_closed(send_error, send_debug):
+                try:
+                    async with AsyncSessionLocal() as session:
+                        pending_row = await session.get(TelegramPending, uuid.UUID(pending_id))
+                    if pending_row and _pending_allows_send_retry(pending_row):
+                        await callback.message.edit_reply_markup(
+                            reply_markup=send_retry_keyboard(pending_id)
+                        )
+                except Exception:
+                    logger.warning("Failed to restore send retry keyboard", pending_id=pending_id)
 
     @dp.callback_query(F.data.startswith("approve:"))
     async def handle_approve(callback: CallbackQuery) -> None:
@@ -1507,21 +1570,30 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
             parse_mode="HTML" if not success else None,
             disable_web_page_preview=not success,
         )
-        if success:
-            from app.telegram.review_sent_mark import pack_from_parts
+        from app.telegram.review_sent_mark import pack_from_parts
 
-            preview_messages = pack_from_parts(
-                new_content,
-                pending_id,
-                preview_heading if isinstance(preview_heading, str) else None,
-                preview_ids if isinstance(preview_ids, list) else None,
-            )
+        preview_messages = pack_from_parts(
+            new_content,
+            pending_id,
+            preview_heading if isinstance(preview_heading, str) else None,
+            preview_ids if isinstance(preview_ids, list) else None,
+        )
+        if success:
             await _mark_successful_review(
                 callback,
                 pending_id,
                 send_debug,
                 messages=preview_messages,
                 edited=True,
+            )
+        else:
+            await _mark_successful_review(
+                callback,
+                pending_id,
+                send_debug,
+                messages=preview_messages,
+                edited=True,
+                line=_review_failure_mark_line(job, send_error, send_debug),
             )
 
     async def _process_approval(
@@ -1623,6 +1695,12 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
                     status="ignored",
                 )
             await callback.message.answer("JobPilot AI: job skipped.")
+            await _mark_successful_review(
+                callback,
+                pending_id,
+                None,
+                skipped=True,
+            )
             return
 
         try:
@@ -1645,7 +1723,13 @@ def create_dispatcher(dev_agent: DevAgentService | None = None) -> Dispatcher:
         )
         if success:
             await _mark_successful_review(callback, pending_id, send_debug)
-        if not success and action in ("approved", "edited"):
+        elif action in ("approved", "edited"):
+            await _mark_successful_review(
+                callback,
+                pending_id,
+                send_debug,
+                line=_review_failure_mark_line(job, send_error, send_debug),
+            )
             async with AsyncSessionLocal() as session:
                 pending_row = await session.get(TelegramPending, uuid.UUID(pending_id))
             if _send_outcome_is_order_closed(send_error, send_debug):

@@ -601,6 +601,10 @@ class Settings(BaseSettings):
         default="data/upwork_inbox_state.json",
         alias="UPWORK_INBOX_STATE_FILE",
     )
+    upwork_connects_state_file: str = Field(
+        default="data/upwork_connects.json",
+        alias="UPWORK_CONNECTS_STATE_FILE",
+    )
 
     min_score_threshold: int = Field(default=35, alias="MIN_SCORE_THRESHOLD")
     job_max_age_hours: int = Field(

@@ -1,11 +1,13 @@
-"""Emoji delivery mark on a Telegram review pack after a confirmed send.
+"""Emoji status mark on a Telegram review pack after send, skip, or close.
 
 The approved body and SHA-256 stay in place. Each bubble only gains a final
-status line, so a dry-run cannot look like a live delivery.
+status line, so a dry-run cannot look like a live delivery and a closed order
+stays visible on the original card.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 
 import structlog
@@ -13,7 +15,7 @@ from aiogram.exceptions import TelegramAPIError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db.models import Job, NotificationOutbox, Proposal, TelegramPending
+from app.db.models import Job, NotificationOutbox, Proposal, TelegramInboxPending, TelegramPending
 from app.db.session import AsyncSessionLocal
 from app.db.workflow_states import PROPOSAL_STATUS_SIMULATED_SENT
 from app.telegram.full_review import review_parts
@@ -41,9 +43,42 @@ def sent_mark_line(*, simulated: bool, platform_label: str, edited: bool = False
     return f"✅ {verb} на {platform_label}"
 
 
+def closed_mark_line(platform_label: str) -> str:
+    return f"🚫 Заказ закрыт на {platform_label} — отклик не отправлен"
+
+
+def failed_mark_line(platform_label: str) -> str:
+    return f"❌ Не отправлен на {platform_label}"
+
+
+def skipped_mark_line(platform_label: str | None = None) -> str:
+    if platform_label:
+        return f"⏭ Пропущен на {platform_label}"
+    return "⏭ Пропущен"
+
+
+_STATUS_MARK_RE = re.compile(
+    r"^(?:"
+    r"✅ (?:Отправлен|Обновлён) на .+"
+    r"|🧪 Симуляция: на .+ не уходило"
+    r"|🚫 Заказ закрыт на .+ — отклик не отправлен"
+    r"|❌ Не отправлен на .+"
+    r"|⏭ Пропущен(?: на .+)?"
+    r")$"
+)
+
+
+def _without_status_mark(text: str) -> str:
+    trimmed_end = text.rstrip("\n")
+    body, separator, tail = trimmed_end.rpartition("\n\n")
+    if separator and _STATUS_MARK_RE.fullmatch(tail):
+        return body
+    return trimmed_end
+
+
 def apply_sent_mark(text: str, line: str) -> str:
     """Append the status line without trimming the approved body."""
-    trimmed_end = text.rstrip("\n")
+    trimmed_end = _without_status_mark(text)
     if trimmed_end.endswith(line):
         return trimmed_end
     return f"{trimmed_end}\n\n{line}"
@@ -123,19 +158,22 @@ async def mark_chat_messages(
     chat_id: int,
     messages: list[tuple[int, str]],
     *,
-    simulated: bool,
-    platform_label: str,
+    simulated: bool = False,
+    platform_label: str = "",
     edited: bool = False,
+    line: str | None = None,
 ) -> int:
     """Edit each stored bubble. Returns how many messages changed.
 
     A Telegram failure on one bubble does not stop the others and does not
     change the send result.
     """
-    line = sent_mark_line(simulated=simulated, platform_label=platform_label, edited=edited)
+    status_line = line or sent_mark_line(
+        simulated=simulated, platform_label=platform_label, edited=edited
+    )
     changed = 0
     for message_id, text in messages:
-        updated = apply_sent_mark(text, line)
+        updated = apply_sent_mark(text, status_line)
         if _utf16_len(updated) > TELEGRAM_TEXT_LIMIT:
             logger.warning("review sent mark skipped, message too long", message_id=message_id)
             continue
@@ -200,6 +238,35 @@ async def resolve_review_mark(
     if pack is None and outbox:
         pack = confirmation_pack_from_payload(payload, str(pending_id), last_message_id)
     return simulated, label, pack
+
+
+async def resolve_inbox_review_mark(
+    pending_id: uuid.UUID,
+) -> tuple[str, list[tuple[int, str]] | None]:
+    """Load the inbox review pack for Kwork or Upwork client replies."""
+    async with AsyncSessionLocal() as session:
+        pending = await session.get(TelegramInboxPending, pending_id)
+        if not pending:
+            return platform_label(None), None
+        outbox = await session.scalar(
+            select(NotificationOutbox)
+            .where(
+                NotificationOutbox.reference_id == pending_id,
+                NotificationOutbox.kind == "inbox_alert",
+            )
+            .order_by(NotificationOutbox.created_at.desc())
+            .limit(1)
+        )
+        last_message_id = pending.message_id or (
+            outbox.telegram_message_id if outbox else None
+        )
+        payload = dict(outbox.payload or {}) if outbox else {}
+        platform = pending.platform
+    label = platform_label(platform)
+    pack = pack_from_payload(payload, str(pending_id)) if outbox else None
+    if pack is None and outbox:
+        pack = confirmation_pack_from_payload(payload, str(pending_id), last_message_id)
+    return label, pack
 
 
 async def mark_proposal_review_in_chat(

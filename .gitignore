@@ -17,6 +17,7 @@ data/upwork_chrome_profile/
 data/upwork_cdp.lock
 data/upwork_debug/
 data/upwork_inbox_state.json
+data/upwork_connects.json
 data/weblancer_chrome_profile/
 data/browser-imports/*
 !data/browser-imports/.gitkeep

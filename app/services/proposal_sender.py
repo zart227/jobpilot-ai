@@ -25,7 +25,11 @@ from app.services.send_attempt_service import (
     load_send_attempt_operator_context,
     prepare_proposal_send,
 )
-from app.services.upwork_browser import send_upwork_offer
+from app.services.upwork_browser import probe_upwork_connects_remaining, send_upwork_offer
+from app.services.upwork_connects import (
+    load_upwork_connects_remaining,
+    upwork_connects_fields,
+)
 from app.services.weblancer_send import is_weblancer_order_closed_error, send_weblancer_offer
 from app.utils.delivery_errors import (
     SEND_ATTEMPT_BLOCK_REASONS,
@@ -226,6 +230,11 @@ class ProposalSender:
                     debug["connects_remaining"] = state.connects_remaining
                 if state and state.connects_total is not None:
                     debug["connects_total"] = state.connects_total
+            if job.platform == "upwork":
+                remaining = await probe_upwork_connects_remaining()
+                if remaining is None:
+                    remaining = load_upwork_connects_remaining()
+                debug.update(upwork_connects_fields(remaining))
             return True, None, debug
 
         if job.platform == "kwork" and is_kwork_paused():

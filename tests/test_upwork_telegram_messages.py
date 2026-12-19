@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.telegram.bot import (
     _platform_display_name,
+    _review_failure_mark_line,
     format_send_outcome_message,
     format_upwork_failure_message,
 )
@@ -88,3 +89,16 @@ def test_ambiguous_outcome_after_upwork_submit_click() -> None:
     )
     assert "Upwork" in text
     assert "Kwork" not in text
+
+
+def test_upwork_review_mark_names_upwork() -> None:
+    line = _review_failure_mark_line(
+        None,
+        "Отправка отклика на Upwork не подтверждена",
+        {
+            "platform": "upwork",
+            "job_url": "https://www.upwork.com/jobs/Foo_~022133186647148504211/",
+        },
+    )
+    assert line == "❌ Не отправлен на Upwork"
+    assert "Kwork" not in line

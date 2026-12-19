@@ -7,11 +7,14 @@ from aiogram.exceptions import TelegramBadRequest
 from app.telegram.full_review import review_parts, send_full_review
 from app.telegram.review_sent_mark import (
     apply_sent_mark,
+    closed_mark_line,
     confirmation_pack_from_payload,
+    failed_mark_line,
     mark_chat_messages,
     pack_from_parts,
     pack_from_payload,
     sent_mark_line,
+    skipped_mark_line,
 )
 
 
@@ -24,6 +27,10 @@ def test_sent_mark_names_every_platform_and_keeps_dry_run_distinct():
         assert simulated == f"🧪 Симуляция: на {label} не уходило"
         assert edited == f"✅ Обновлён на {label}"
         assert "Отправлен" not in simulated
+        assert closed_mark_line(label) == f"🚫 Заказ закрыт на {label} — отклик не отправлен"
+        assert failed_mark_line(label) == f"❌ Не отправлен на {label}"
+        assert skipped_mark_line(label) == f"⏭ Пропущен на {label}"
+    assert skipped_mark_line() == "⏭ Пропущен"
 
 
 def test_mark_appends_after_exact_body_and_is_idempotent():
@@ -38,6 +45,10 @@ def test_mark_appends_after_exact_body_and_is_idempotent():
     confirmation = parts[-1]
     assert "SHA-256:" in confirmation
     assert confirmation in apply_sent_mark(confirmation, line)
+    closed = apply_sent_mark(marked, closed_mark_line("Kwork"))
+    assert closed.endswith("🚫 Заказ закрыт на Kwork — отклик не отправлен")
+    assert "✅ Отправлен на Kwork" not in closed
+    assert content in closed
 
 
 @pytest.mark.asyncio
@@ -98,6 +109,22 @@ async def test_mark_edits_every_bubble_and_skips_a_telegram_failure():
     assert marked.endswith("✅ Отправлен на FL.ru")
     assert "body" in marked
     assert bot.edit_message_text.await_args_list[1].kwargs["reply_markup"] is None
+
+
+@pytest.mark.asyncio
+async def test_closed_order_mark_is_visible_on_every_review_bubble():
+    bot = SimpleNamespace(edit_message_text=AsyncMock())
+    line = closed_mark_line("Kwork")
+    changed = await mark_chat_messages(
+        bot,
+        7,
+        [(1, "Отклик"), (2, "Точный текст • c • часть 1/1\n\nbody"), (3, "Подтверждение")],
+        line=line,
+    )
+    assert changed == 3
+    for call in bot.edit_message_text.await_args_list:
+        assert call.args[0].endswith(line)
+        assert "body" in call.args[0] or call.args[0].startswith(("Отклик", "Подтверждение"))
 
 
 @pytest.mark.asyncio

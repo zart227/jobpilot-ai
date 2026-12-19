@@ -1,5 +1,6 @@
 from app.services.fl_ru_browser import FL_RU_ORDER_CLOSED_ERROR, FL_RU_PAID_OFFERS_ERROR
 from app.telegram.bot import (
+    _review_failure_mark_line,
     _send_outcome_is_order_closed,
     format_fl_ru_failure_message,
     format_send_outcome_message,
@@ -88,3 +89,18 @@ def test_fl_ru_failure_shows_fl_link() -> None:
         {"job_url": "https://www.fl.ru/projects/5528401/foo.html", "platform": "fl_ru"},
     )
     assert "Открыть на FL.ru" in text
+
+
+def test_fl_ru_and_weblancer_review_marks_use_their_own_platform() -> None:
+    fl_closed = _review_failure_mark_line(
+        None,
+        FL_RU_ORDER_CLOSED_ERROR,
+        {"platform": "fl_ru", "error_label": "order_closed"},
+    )
+    assert fl_closed == "🚫 Заказ закрыт на FL.ru — отклик не отправлен"
+    weblancer_failed = _review_failure_mark_line(
+        None,
+        "send failed",
+        {"platform": "weblancer", "job_url": "https://www.weblancer.net/freelance/foo-1/"},
+    )
+    assert weblancer_failed == "❌ Не отправлен на Weblancer"
