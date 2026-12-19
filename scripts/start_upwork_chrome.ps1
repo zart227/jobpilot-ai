@@ -22,11 +22,52 @@ if (-not $chrome) {
 
 New-Item -ItemType Directory -Force -Path $ProfileDir | Out-Null
 
-function Test-CdpPort {
-    (Test-NetConnection -ComputerName 127.0.0.1 -Port $Port -WarningAction SilentlyContinue).TcpTestSucceeded
+function Test-CdpReady {
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/json/version" `
+            -UseBasicParsing -TimeoutSec 2
+        return $response.StatusCode -eq 200 -and $response.Content -match "webSocketDebuggerUrl"
+    }
+    catch {
+        return $false
+    }
 }
 
-if (-not (Test-CdpPort)) {
+function Get-ProfileChromePids {
+    @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object {
+        $_.CommandLine -and
+        $_.CommandLine.Contains($ProfileDir) -and
+        $_.CommandLine -notmatch "--type="
+    } | Select-Object -ExpandProperty ProcessId)
+}
+
+function Stop-ProfileChrome {
+    $pids = Get-ProfileChromePids
+    if ($pids.Count -eq 0) {
+        return $false
+    }
+    Write-Host "Закрываю Chrome с профилем Upwork: порт $Port не отвечает."
+    $previousNative = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        foreach ($procId in $pids) {
+            & taskkill.exe /PID $procId /T /F *> $null
+        }
+    }
+    finally {
+        $PSNativeCommandUseErrorActionPreference = $previousNative
+    }
+    $deadline = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $deadline) {
+        if ((Get-ProfileChromePids).Count -eq 0) {
+            return $true
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    throw "Не удалось закрыть Chrome с профилем $ProfileDir."
+}
+
+function Start-ProfileChrome {
     $arguments = @(
         "--user-data-dir=$ProfileDir",
         "--remote-debugging-port=$Port",
@@ -36,20 +77,34 @@ if (-not (Test-CdpPort)) {
         $Url
     )
     Start-Process -FilePath $chrome -ArgumentList $arguments | Out-Null
+}
 
-    $ready = $false
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Milliseconds 500
-        if (Test-CdpPort) {
-            $ready = $true
-            break
+function Wait-CdpReady {
+    param([int]$TimeoutSeconds = 15)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-CdpReady) {
+            return $true
         }
+        Start-Sleep -Milliseconds 400
     }
-    if (-not $ready) {
-        throw "Chrome не открыл CDP-порт $Port. Если окно с этим профилем уже открыто, закройте его и повторите запуск."
+    return $false
+}
+
+if (-not (Test-CdpReady)) {
+    Stop-ProfileChrome | Out-Null
+    Start-ProfileChrome
+    if (-not (Wait-CdpReady)) {
+        Stop-ProfileChrome | Out-Null
+        Start-Sleep -Seconds 1
+        Start-ProfileChrome
+        if (-not (Wait-CdpReady)) {
+            throw "Chrome не открыл CDP-порт $Port. Повторный запуск этого профиля тоже не открыл http://127.0.0.1:$Port/json/version."
+        }
     }
 }
 
+$global:LASTEXITCODE = 0
 Write-Host "Chrome для Upwork запущен."
 Write-Host "Профиль: $ProfileDir"
 Write-Host "CDP на хосте: http://127.0.0.1:$Port"
