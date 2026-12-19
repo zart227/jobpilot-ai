@@ -25,7 +25,11 @@ from app.services.send_attempt_service import (
     load_send_attempt_operator_context,
     prepare_proposal_send,
 )
-from app.services.upwork_browser import probe_upwork_connects_remaining, send_upwork_offer
+from app.services.upwork_browser import (
+    is_upwork_order_closed_error,
+    probe_upwork_connects_remaining,
+    send_upwork_offer,
+)
 from app.services.upwork_connects import (
     load_upwork_connects_remaining,
     upwork_connects_fields,
@@ -169,6 +173,7 @@ class ProposalSender:
                 is_kwork_order_closed_error(error)
                 or is_fl_ru_order_closed_error(error)
                 or is_weblancer_order_closed_error(error)
+                or is_upwork_order_closed_error(error)
             ):
                 proposal.status = "skipped"
                 job.status = "skipped"

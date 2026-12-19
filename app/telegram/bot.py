@@ -52,7 +52,10 @@ from app.services.proposal_sender import ProposalSender
 from app.services.reward_system import RewardSystem
 from app.services.send_attempt_service import delivery_blocks_mutation
 from app.services.submission_policy import pending_snapshot_is_edit_existing
-from app.services.upwork_browser import format_upwork_invalid_field_lines
+from app.services.upwork_browser import (
+    format_upwork_invalid_field_lines,
+    is_upwork_order_closed_error,
+)
 from app.services.weblancer_send import (
     WEBLANCER_ORDER_CLOSED_ERROR,
     is_weblancer_order_closed_error,
@@ -375,6 +378,7 @@ def _send_outcome_is_order_closed(
         is_kwork_order_closed_error(send_error)
         or is_fl_ru_order_closed_error(send_error)
         or is_weblancer_order_closed_error(send_error)
+        or is_upwork_order_closed_error(send_error)
     ):
         return True
     if not send_debug:
@@ -386,6 +390,7 @@ def _send_outcome_is_order_closed(
         is_kwork_order_closed_error(reason)
         or is_fl_ru_order_closed_error(reason)
         or is_weblancer_order_closed_error(reason)
+        or is_upwork_order_closed_error(reason)
     )
 
 
@@ -642,6 +647,8 @@ def format_send_outcome_message(
             return format_fl_ru_order_closed_message(job, send_error, send_debug)
         if platform == "weblancer":
             return format_weblancer_order_closed_message(job, send_error, send_debug)
+        if platform == "upwork":
+            return format_upwork_order_closed_message(job, send_error, send_debug)
         return format_kwork_order_closed_message(job, send_error, send_debug)
     if platform == "fl_ru":
         return format_fl_ru_failure_message(job, send_error, send_debug)
@@ -860,6 +867,32 @@ def format_kwork_failure_message(
     if len(text) > 4096:
         return text[:4093] + "..."
     return text
+
+
+def format_upwork_order_closed_message(
+    job: Job | None,
+    send_error: str | None = None,
+    send_debug: dict[str, Any] | None = None,
+) -> str:
+    parts = [
+        "🚫 <b>Заказ на Upwork уже закрыт</b> — отклик отправить нельзя.",
+    ]
+    title = (job.title if job else None) or (send_debug or {}).get("job_title")
+    if title:
+        parts.append(f"\n\n<b>Задание:</b> {html.escape(title)}")
+    order_id = _resolve_order_id(job=job, send_debug=send_debug)
+    if order_id:
+        parts.append(f"\n<b>№ заказа:</b> {html.escape(order_id)}")
+    job_url = (job.url if job else None) or (send_debug or {}).get("job_url")
+    if job_url:
+        parts.append(f'\n<a href="{html.escape(job_url)}">Открыть на Upwork</a>')
+    parts.append(
+        "\n\n<b>Что делать:</b> нажмите SKIP на карточке. "
+        "Повторная отправка не сработает — заказ уже недоступен на Upwork."
+    )
+    if send_error and not is_upwork_order_closed_error(send_error):
+        parts.append(f"\n\n<b>Детали:</b> {html.escape(send_error)}")
+    return "".join(parts)
 
 
 def format_upwork_failure_message(

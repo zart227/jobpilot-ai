@@ -108,6 +108,43 @@ SUCCESS_MARKERS = (
     "proposal has been sent",
     "offer sent",
 )
+UPWORK_ORDER_CLOSED_ERROR = "Заказ закрыт на Upwork — отклики больше не принимаются"
+_UPWORK_ORDER_CLOSED_MARKERS = (
+    "this job is no longer available",
+    "this job is closed",
+    "job is no longer available",
+)
+
+
+def is_upwork_order_closed_error(error: str | None) -> bool:
+    if not error:
+        return False
+    lowered = error.lower()
+    if lowered.strip() == UPWORK_ORDER_CLOSED_ERROR.lower():
+        return True
+    return any(
+        phrase in lowered
+        for phrase in (
+            "закрыт на upwork",
+            "отклики больше не принимаются",
+            "this job is no longer available",
+            "job is no longer available",
+            "this job is closed",
+        )
+    )
+
+
+def _upwork_order_closed_in_body(body: str) -> bool:
+    lowered = (body or "").lower()
+    return any(marker in lowered for marker in _UPWORK_ORDER_CLOSED_MARKERS)
+
+
+async def _page_upwork_order_closed(page: Page) -> bool:
+    try:
+        return _upwork_order_closed_in_body(await page.inner_text("body") or "")
+    except Exception as exc:
+        logger.debug("Upwork closed-job probe failed", error=type(exc).__name__)
+        return False
 
 
 def upwork_browser_proxy_candidates(settings) -> list[str | None]:
@@ -1139,8 +1176,22 @@ async def _submit_proposal(
                 "steps": steps,
                 "error_label": "access_blocked",
             }
+        if await _page_upwork_order_closed(page):
+            steps.append("заказ закрыт")
+            return False, UPWORK_ORDER_CLOSED_ERROR, {
+                "job_url": job_url,
+                "steps": steps,
+                "error_label": "order_closed",
+            }
 
         if not await _click_first(page, APPLY_SELECTORS, 15000):
+            if await _page_upwork_order_closed(page):
+                steps.append("заказ закрыт")
+                return False, UPWORK_ORDER_CLOSED_ERROR, {
+                    "job_url": job_url,
+                    "steps": steps,
+                    "error_label": "order_closed",
+                }
             return False, "Не найдена кнопка отклика на Upwork", {
                 "job_url": job_url,
                 "steps": steps,

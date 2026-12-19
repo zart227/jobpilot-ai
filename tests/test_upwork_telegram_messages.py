@@ -102,3 +102,33 @@ def test_upwork_review_mark_names_upwork() -> None:
     )
     assert line == "❌ Не отправлен на Upwork"
     assert "Kwork" not in line
+
+
+def test_send_outcome_routes_upwork_order_closed() -> None:
+    body = format_send_outcome_message(
+        None,
+        success=False,
+        send_error="Заказ закрыт на Upwork — отклики больше не принимаются",
+        send_debug={
+            "platform": "upwork",
+            "error_label": "order_closed",
+            "job_title": "Problem with the web forms on my website",
+            "job_url": "https://www.upwork.com/jobs/Foo_~022133262434298852222/",
+        },
+    )
+    assert body.startswith("🚫")
+    assert "Upwork" in body
+    assert "уже закрыт" in body
+    assert "Kwork" not in body
+    assert "Повторить" not in body
+    assert "export_upwork_session.py" not in body
+
+
+def test_upwork_closed_review_mark() -> None:
+    line = _review_failure_mark_line(
+        None,
+        "Заказ закрыт на Upwork — отклики больше не принимаются",
+        {"platform": "upwork", "error_label": "order_closed"},
+    )
+    assert line == "🚫 Заказ закрыт на Upwork — отклик не отправлен"
+    assert "Kwork" not in line
