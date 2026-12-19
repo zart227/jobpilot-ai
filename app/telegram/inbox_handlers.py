@@ -26,11 +26,11 @@ from app.services.kwork_inbox import (
     _get_kwork_actor,
     send_kwork_inbox_reply,
 )
+from app.services.send_attempt_service import delivery_blocks_mutation
 from app.services.upwork_inbox import (
     fetch_upwork_thread_with_actor,
     send_upwork_inbox_reply,
 )
-from app.services.send_attempt_service import delivery_blocks_mutation
 from app.telegram.access import (
     edit_preview_binding,
     edit_preview_matches_callback,

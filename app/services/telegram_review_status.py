@@ -7,15 +7,24 @@ import uuid
 import structlog
 from sqlalchemy import select, update
 
-from app.db.models import Job, NotificationOutbox, Proposal, ProposalApprovalSnapshot, TelegramPending
-from app.db.status_transitions import allows_proposal_approval_transition, allows_telegram_pending_transition
+from app.db.models import (
+    Job,
+    NotificationOutbox,
+    Proposal,
+    ProposalApprovalSnapshot,
+    TelegramPending,
+)
+from app.db.status_transitions import (
+    allows_proposal_approval_transition,
+    allows_telegram_pending_transition,
+)
 from app.db.workflow_states import (
+    JOB_STATUS_FILTERED,
     JOB_STATUS_PENDING_APPROVAL,
     JOB_STATUS_PERMANENT_ERROR,
     JOB_STATUS_SCORED,
     JOB_STATUS_SENT,
     JOB_STATUS_SIMULATED_SENT,
-    JOB_STATUS_FILTERED,
     PROPOSAL_STATUS_PENDING_APPROVAL,
     PROPOSAL_STATUS_SKIPPED,
     TELEGRAM_PENDING_STATUS_SKIPPED,

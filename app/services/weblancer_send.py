@@ -148,7 +148,8 @@ async def _first_visible_locator(page: Page, selectors: tuple[str, ...]) -> Loca
         try:
             if await loc.count() > 0 and await loc.is_visible():
                 return loc
-        except Exception:
+        except Exception as exc:
+            logger.debug("Weblancer selector probe failed", error=type(exc).__name__)
             continue
     return None
 

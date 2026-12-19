@@ -86,14 +86,14 @@ def parse_listing_html(html: str) -> list[WeblancerListingRow]:
             return rows
 
     for block in _LEGACY_TR.findall(html):
-        link = re.search(r'<td[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.I | re.S)
+        link = re.search(r'<td[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.IGNORECASE | re.DOTALL)
         if not link:
             continue
         title = _strip_tags(link.group(2))
         if not title:
             continue
         href = link.group(1).strip()
-        tds = re.findall(r"<td[^>]*>(.*?)</td>", block, re.I | re.S)
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", block, re.IGNORECASE | re.DOTALL)
         budget_text = _strip_tags(tds[1]) if len(tds) > 1 else ""
         rows.append(
             WeblancerListingRow(

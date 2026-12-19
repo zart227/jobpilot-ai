@@ -33,6 +33,8 @@ async def test_later_failed_page_retains_already_parsed_jobs():
     cards = SimpleNamespace(count=AsyncMock(return_value=1), nth=lambda _: 'card')
     page = SimpleNamespace(goto=AsyncMock(side_effect=[None, RuntimeError('offline')]),
                            wait_for_selector=AsyncMock(), wait_for_timeout=AsyncMock(),
+                           set_default_timeout=lambda *_: None,
+                           set_default_navigation_timeout=lambda *_: None,
                            locator=lambda _: cards)
     result = await scraper._scrape_listing_pages(page)
     assert len(result) == 1 and result[0].external_id == 'kwork-123'

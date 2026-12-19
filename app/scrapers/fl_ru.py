@@ -48,7 +48,7 @@ def description_needs_detail_fetch(description: str) -> bool:
     text = description.strip()
     if not text:
         return True
-    if text.endswith("...") or text.endswith("…"):
+    if text.endswith(("...", "…")):
         return True
     return len(text) < 120
 
@@ -252,6 +252,6 @@ class FlRuScraper(BaseScraper):
     def _absolute_url(href: str | None) -> str | None:
         if not href:
             return None
-        if href.startswith("http://") or href.startswith("https://"):
+        if href.startswith(("http://", "https://")):
             return href
         return urljoin(FL_BASE, href)

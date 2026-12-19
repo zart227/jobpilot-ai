@@ -10,18 +10,12 @@ from app.utils.storage_state import write_json_replacing
 
 _WEBLANCER_HOSTS = ("weblancer.net",)
 _CF_HOSTS = ("challenges.cloudflare.com", "cloudflare.com")
-_KEEP_COOKIE_NAMES_ON_ANY_HOST = frozenset({"cf_clearance", "cf_chl_rc_ni"})
 
 
 def _keep_cookie(cookie: dict[str, Any]) -> bool:
     domain = str(cookie.get("domain", "")).lower()
-    name = str(cookie.get("name", ""))
-    if any(h in domain for h in _WEBLANCER_HOSTS):
-        return True
     # Keep challenge cookies only when domain is weblancer (never `.cloudflare.com` — FlareSolverr 500).
-    if name in _KEEP_COOKIE_NAMES_ON_ANY_HOST and any(h in domain for h in _WEBLANCER_HOSTS):
-        return True
-    return False
+    return any(h in domain for h in _WEBLANCER_HOSTS)
 
 
 def _keep_origin(origin: dict[str, Any]) -> bool:

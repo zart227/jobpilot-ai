@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from app.utils.proposal_review_text import proposal_task_summary, proposal_terms_line
 from app.services.approval_snapshot import kwork_duration_days
+from app.utils.proposal_review_text import proposal_task_summary, proposal_terms_line
 
 
 def test_upwork_review_terms_use_budget_and_estimate():

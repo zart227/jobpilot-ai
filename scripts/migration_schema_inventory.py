@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 logger = structlog.get_logger(__name__)
 
-EXPECTED_HEAD = "20261103_0011"
+EXPECTED_HEAD = "20261218_0012"
 
 
 def _resolve_database_url() -> str:

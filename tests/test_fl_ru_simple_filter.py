@@ -1,4 +1,7 @@
-from app.services.fl_ru_simple_filter import fl_ru_listing_reject_reason, fl_ru_title_budget_quick_reject
+from app.services.fl_ru_simple_filter import (
+    fl_ru_listing_reject_reason,
+    fl_ru_title_budget_quick_reject,
+)
 
 
 def test_fl_ru_rejects_complex_phrases() -> None:

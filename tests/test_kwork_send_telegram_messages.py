@@ -1,8 +1,8 @@
 from app.services.kwork_browser import KWORK_ORDER_CLOSED_ERROR
 from app.telegram.bot import (
+    _send_outcome_is_order_closed,
     format_kwork_order_closed_message,
     format_send_outcome_message,
-    _send_outcome_is_order_closed,
 )
 
 

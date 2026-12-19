@@ -13,7 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings, get_settings
-from app.db.models import Interaction, Job, Proposal, SendAttempt, TelegramInboxPending, TelegramPending
+from app.db.models import (
+    Interaction,
+    Job,
+    Proposal,
+    SendAttempt,
+    TelegramInboxPending,
+    TelegramPending,
+)
 from app.db.send_attempt_states import (
     ATTEMPT_CONFIRMED_SENT,
     ATTEMPT_KIND_INBOX_REPLY,

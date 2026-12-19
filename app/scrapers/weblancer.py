@@ -13,7 +13,10 @@ from app.config import get_settings
 from app.schemas.job import ClientInfo, NormalizedJob
 from app.scrapers.base import BaseScraper
 from app.scrapers.fl_ru import description_needs_detail_fetch, listing_page_url
-from app.services.fl_ru_simple_filter import fl_ru_listing_reject_reason, fl_ru_title_budget_quick_reject
+from app.services.fl_ru_simple_filter import (
+    fl_ru_listing_reject_reason,
+    fl_ru_title_budget_quick_reject,
+)
 from app.services.weblancer_browser import (
     _goto_weblancer,
     close_browser,
@@ -361,6 +364,6 @@ class WeblancerScraper(BaseScraper):
     def _absolute_url(href: str | None) -> str | None:
         if not href:
             return None
-        if href.startswith("http://") or href.startswith("https://"):
+        if href.startswith(("http://", "https://")):
             return href
         return urljoin(WEBLANCER_BASE, href)

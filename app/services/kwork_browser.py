@@ -558,9 +558,7 @@ async def _fill_trumbowyg(page: Page, placeholder_part: str, value: str, *, requ
                     candidates.append(node)
             elif want_body and "название" not in placeholder:
                 candidates.append(node)
-        if len(candidates) == 1:
-            editor = candidates[0]
-        elif len(candidates) > 1 and want_body:
+        if len(candidates) == 1 or (len(candidates) > 1 and want_body):
             editor = candidates[0]
     if editor is None:
         raise RuntimeError("Редактор формы отсутствует или неоднозначен")
@@ -1369,7 +1367,10 @@ async def _verify_approved_form(
             const nodes = offerRoot.querySelectorAll(selector);
             return nodes.length === 1 ? nodes[0] : null;
         };
-        const description = oneInRoot('textarea[name="description"]');
+        const descriptionNodes = offerRoot.querySelectorAll('textarea[name="description"]');
+        if (descriptionNodes.length !== 1)
+            return {error: 'missing_or_ambiguous_control'};
+        const description = descriptionNodes[0];
         let editor = offerRoot.querySelector('.trumbowyg-editor[placeholder*="решать задачу клиента"]');
         if (!editor) {
             editor = oneInRoot('.trumbowyg-editor[placeholder*="решать задачу"]');
@@ -1431,6 +1432,9 @@ async def _verify_approved_form(
         };
         const findDurationControl = () => {
             const visible = (node) => node.getClientRects().length > 0;
+            const namedDuration = [...offerRoot.querySelectorAll('input[placeholder="Срок выполнения"]')];
+            if (namedDuration.length > 1)
+                return null;
             const durationSelects = [...offerRoot.querySelectorAll('.duration-select')].filter(
                 visible
             );
@@ -1496,7 +1500,15 @@ async def _verify_approved_form(
         };
         const priceInput = findPriceInput();
         const durationInput = findDurationControl();
-        if (!priceInput || !durationInput)
+        if (!priceInput) {
+            const pagePrices = [...document.querySelectorAll('input[name="price"], input[name="kwork_price"]')].filter(
+                (input) => input.type !== 'hidden' && input.getClientRects().length && !input.disabled
+            );
+            if (pagePrices.length === 1 && !offerRoot.contains(pagePrices[0]))
+                return {error: 'different_forms'};
+            return {error: 'missing_or_ambiguous_control'};
+        }
+        if (!durationInput)
             return {error: 'missing_or_ambiguous_control'};
         const form = (description || editor).closest('form');
         if (form) {
@@ -1541,7 +1553,7 @@ async def _verify_approved_form(
     if isinstance(actual, dict) and actual.get("error"):
         raise RuntimeError("Поля формы отсутствуют или неоднозначны: " + actual["error"])
     if not isinstance(actual, dict):
-        raise RuntimeError("Текст формы не совпадает с одобренным")
+        raise RuntimeError("Текст формы не совпадает с одобренным")  # noqa: TRY004
     # Trumbowyg submits the hidden textarea. A matching visible editor must not
     # hide a different submitted body.
     if actual.get("content") != content:
@@ -1762,27 +1774,28 @@ async def submit_offer(
             )
     else:
         steps.append("открытие формы отклика со страницы заказа")
-        if not await _open_new_offer_from_project_page(page, job_url, steps):
-            if not await _offer_form_visible(page):
-                steps.append(f"fallback: прямой URL {offer_url}")
-                try:
-                    await _goto_kwork(page, offer_url, steps)
-                except Exception as exc:
-                    from app.utils.delivery_errors import humanize_kwork_browser_error
+        if not await _open_new_offer_from_project_page(
+            page, job_url, steps
+        ) and not await _offer_form_visible(page):
+            steps.append(f"fallback: прямой URL {offer_url}")
+            try:
+                await _goto_kwork(page, offer_url, steps)
+            except Exception as exc:
+                from app.utils.delivery_errors import humanize_kwork_browser_error
 
-                    steps.append(f"fallback не удался: {exc}")
-                    return await _fail_offer(
-                        page,
-                        "form_unavailable",
-                        humanize_kwork_browser_error(str(exc))
-                        or "Не удалось открыть форму отклика на Kwork",
-                        url=offer_url,
-                        job_url=job_url,
-                        content=content,
-                        steps=steps,
-                        reason=str(exc),
-                        error_label="browser_navigation_failed",
-                    )
+                steps.append(f"fallback не удался: {exc}")
+                return await _fail_offer(
+                    page,
+                    "form_unavailable",
+                    humanize_kwork_browser_error(str(exc))
+                    or "Не удалось открыть форму отклика на Kwork",
+                    url=offer_url,
+                    job_url=job_url,
+                    content=content,
+                    steps=steps,
+                    reason=str(exc),
+                    error_label="browser_navigation_failed",
+                )
         await page.wait_for_timeout(2500)
         try:
             await page.wait_for_load_state("networkidle", timeout=15000)
@@ -1977,7 +1990,7 @@ async def submit_offer(
     await page.wait_for_timeout(5000)
     steps.append(f"ожидание ответа, текущий URL: {page.url}")
 
-    if "new_offer" in page.url:
+    if "new_offer" in page.url or await _offer_form_ready(page):
         errors = await _collect_visible_form_errors(page)
         body = (await page.inner_text("body")).lower()
         if errors:
@@ -2313,10 +2326,8 @@ async def _send_kwork_offer_locked(
                     "reason": human or str(exc),
                 },
             )
-            if submit_started and any(str(step).startswith("нажатие «") for step in steps):
-                last_result[2]["ambiguous"] = True
-                return last_result
             if submit_started:
+                last_result[2]["ambiguous"] = True
                 return last_result
             if proxy:
                 logger.warning("Kwork offer send failed before submit", proxy=label)

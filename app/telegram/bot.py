@@ -36,12 +36,8 @@ from app.services.dev_agent_service import (
     resolve_agent_workspace,
 )
 from app.services.edit_preference_service import EditPreferenceService
-from app.services.job_pipeline import JobPipelineService
 from app.services.fl_ru_browser import is_fl_ru_order_closed_error
-from app.services.weblancer_send import (
-    WEBLANCER_ORDER_CLOSED_ERROR,
-    is_weblancer_order_closed_error,
-)
+from app.services.job_pipeline import JobPipelineService
 from app.services.kwork_browser import is_kwork_connects_limit_error, is_kwork_order_closed_error
 from app.services.kwork_pause import (
     blocks_kwork_operator_send,
@@ -57,6 +53,10 @@ from app.services.reward_system import RewardSystem
 from app.services.send_attempt_service import delivery_blocks_mutation
 from app.services.submission_policy import pending_snapshot_is_edit_existing
 from app.services.upwork_browser import format_upwork_invalid_field_lines
+from app.services.weblancer_send import (
+    WEBLANCER_ORDER_CLOSED_ERROR,
+    is_weblancer_order_closed_error,
+)
 from app.telegram.access import (
     edit_preview_binding,
     edit_preview_matches_callback,

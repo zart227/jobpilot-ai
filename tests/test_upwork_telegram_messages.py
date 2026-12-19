@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 
 from app.telegram.bot import (
+    _platform_display_name,
     format_send_outcome_message,
     format_upwork_failure_message,
-    _platform_display_name,
 )
 from app.utils.delivery_errors import (
     format_ambiguous_delivery_outcome,

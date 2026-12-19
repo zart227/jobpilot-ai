@@ -17,7 +17,6 @@ def format_inbox_send_failure(
     lines = [
         f"❌ <b>Не удалось отправить ответ</b> клиенту {html.escape(username)}.",
     ]
-    reason = blocked_reason or ""
     detail = error
     if blocked_reason in SEND_ATTEMPT_BLOCK_REASONS:
         detail = format_proposal_send_block_message(blocked_reason, last_error=error)
@@ -25,7 +24,6 @@ def format_inbox_send_failure(
         detail = blocked_reason
     if detail:
         lines.append(f"\n<b>Причина:</b> {html.escape(detail)}")
-    reason_lower = (blocked_reason or error or "").lower()
     if blocked_reason == "unknown_result" or "неопредел" in (detail or "").lower():
         lines.append(
             "\n\n⚠️ <b>Неопределённый результат</b>: сообщение могло уйти на Kwork. "

@@ -54,13 +54,30 @@ async def test_post_click_rejection_without_exact_receipt_is_ambiguous(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_generic_kwork_success_is_not_payload_specific_confirmation(monkeypatch):
+async def test_kwork_created_receipt_confirms_send(monkeypatch):
     from app.config import Settings
     from app.services import proposal_sender
 
     monkeypatch.setattr(proposal_sender, "get_settings", lambda: Settings(_env_file=None, PLATFORM_DRY_RUN=False))
     monkeypatch.setattr(proposal_sender, "is_kwork_paused", lambda: False)
     monkeypatch.setattr(proposal_sender, "send_kwork_offer", AsyncMock(return_value=(True, None, {"offer_action": "created"})))
+    job = SimpleNamespace(platform="kwork", title="Fake", url="https://example.invalid", budget_min=1000, budget_max=2000)
+    content = "x" * 150
+    success, _, debug = await proposal_sender.ProposalSender()._send_to_platform(
+        job, None, content, approved_payload={"content": content, "offer_price": 500, "duration_days": 7}
+    )
+    assert success and debug["offer_action"] == "created"
+    assert debug["dry_run"] is False
+
+
+@pytest.mark.asyncio
+async def test_generic_kwork_success_is_not_payload_specific_confirmation(monkeypatch):
+    from app.config import Settings
+    from app.services import proposal_sender
+
+    monkeypatch.setattr(proposal_sender, "get_settings", lambda: Settings(_env_file=None, PLATFORM_DRY_RUN=False))
+    monkeypatch.setattr(proposal_sender, "is_kwork_paused", lambda: False)
+    monkeypatch.setattr(proposal_sender, "send_kwork_offer", AsyncMock(return_value=(True, None, {})))
     job = SimpleNamespace(platform="kwork", title="Fake", url="https://example.invalid", budget_min=1000, budget_max=2000)
     content = "x" * 150
     success, _, debug = await proposal_sender.ProposalSender()._send_to_platform(

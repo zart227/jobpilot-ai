@@ -23,13 +23,11 @@ import urllib.request
 
 REGISTRY = "https://mirror.gcr.io"
 AUTH = "https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:pull"
-ACCEPT = ", ".join(
-    [
-        "application/vnd.oci.image.index.v1+json",
-        "application/vnd.docker.distribution.manifest.list.v2+json",
-        "application/vnd.oci.image.manifest.v1+json",
-        "application/vnd.docker.distribution.manifest.v2+json",
-    ]
+ACCEPT = (
+    "application/vnd.oci.image.index.v1+json, "
+    "application/vnd.docker.distribution.manifest.list.v2+json, "
+    "application/vnd.oci.image.manifest.v1+json, "
+    "application/vnd.docker.distribution.manifest.v2+json"
 )
 
 SSL_CTX = ssl._create_unverified_context()
@@ -78,13 +76,9 @@ def urlparse_quote(value: str) -> str:
 
 def get_manifest(repo: str, ref: str, token: str) -> tuple[dict, str]:
     url = f"{REGISTRY}/v2/{repo}/manifests/{ref}"
-    try:
-        with request(url, token, ACCEPT) as r:
-            data = json.load(r)
-            media_type = r.headers.get("Content-Type", data.get("mediaType", ""))
-    except urllib.error.HTTPError:
-        # Some registries need a separate token for digest refs; v2 refs are fine otherwise.
-        raise
+    with request(url, token, ACCEPT) as r:
+        data = json.load(r)
+        media_type = r.headers.get("Content-Type", data.get("mediaType", ""))
     if "manifests" in data:
         chosen = None
         for m in data["manifests"]:
@@ -139,7 +133,7 @@ def build_tar(image: str, output: str) -> None:
     repo, tag, full = split_image(image)
     print(f"[pull] {full} -> repo={repo} tag={tag}", flush=True)
     token = fetch_token(repo)
-    manifest, media_type = get_manifest(repo, tag, token)
+    manifest, _media_type = get_manifest(repo, tag, token)
     config_digest = manifest["config"]["digest"]
     layers = manifest["layers"]
     workdir = tempfile.mkdtemp(prefix="jobpilot-image-")

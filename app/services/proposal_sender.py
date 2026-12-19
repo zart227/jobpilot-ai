@@ -9,8 +9,6 @@ from app.db.models import Job, Proposal, TelegramPending
 from app.db.session import AsyncSessionLocal
 from app.db.workflow_states import proposal_is_submitted
 from app.services.fl_ru_browser import is_fl_ru_order_closed_error, send_fl_ru_offer
-from app.services.weblancer_send import is_weblancer_order_closed_error, send_weblancer_offer
-from app.services.upwork_browser import send_upwork_offer
 from app.services.kwork_browser import (
     is_kwork_connects_limit_error,
     is_kwork_order_closed_error,
@@ -27,6 +25,8 @@ from app.services.send_attempt_service import (
     load_send_attempt_operator_context,
     prepare_proposal_send,
 )
+from app.services.upwork_browser import send_upwork_offer
+from app.services.weblancer_send import is_weblancer_order_closed_error, send_weblancer_offer
 from app.utils.delivery_errors import (
     SEND_ATTEMPT_BLOCK_REASONS,
     format_ambiguous_delivery_outcome,

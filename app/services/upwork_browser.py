@@ -116,7 +116,8 @@ async def _first_visible(page: Page, selectors: tuple[str, ...], timeout_ms: int
             try:
                 if await locator.count() > 0 and await locator.is_visible():
                     return locator
-            except Exception:
+            except Exception as exc:
+                logger.debug("Upwork selector probe failed", error=type(exc).__name__)
                 continue
         if time.monotonic() >= deadline:
             return None
@@ -138,7 +139,8 @@ async def _dismiss_apply_modals(page: Page) -> None:
                     closed = True
                     await page.wait_for_timeout(500)
                     break
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Upwork modal close failed", error=type(exc).__name__)
                     continue
             if closed:
                 break

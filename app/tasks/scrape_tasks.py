@@ -21,7 +21,6 @@ from app.services.job_processing import (
 from app.services.job_task_enqueue import queue_process_single_job, release_process_job_enqueue
 from app.services.kwork_browser import refresh_kwork_pause_from_kwork
 from app.services.kwork_inbox import check_kwork_inbox as run_kwork_inbox_check
-from app.services.upwork_inbox import check_upwork_inbox as run_upwork_inbox_check
 from app.services.kwork_pause import (
     KWORK_PLATFORM,
     get_kwork_pause_reason,
@@ -29,6 +28,7 @@ from app.services.kwork_pause import (
     is_kwork_offers_paused,
 )
 from app.services.notification_outbox import deliver_notification_outbox
+from app.services.upwork_inbox import check_upwork_inbox as run_upwork_inbox_check
 from app.tasks.async_runner import run_async as _run_async
 from app.telegram.bot import notify_new_proposal
 from app.utils.proxy import create_telegram_bot

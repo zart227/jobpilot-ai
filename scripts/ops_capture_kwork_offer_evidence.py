@@ -10,9 +10,13 @@ import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "data/acceptance-evidence"
+
+if TYPE_CHECKING:
+    from app.db.models import SendAttempt
 
 _SUCCESS_BANNER_MARKERS = (
     "ваше индивидуальное предложение отправлено",
@@ -20,7 +24,7 @@ _SUCCESS_BANNER_MARKERS = (
 )
 
 
-def _snapshot_expectations(attempt: "SendAttempt") -> dict:
+def _snapshot_expectations(attempt: SendAttempt) -> dict:
     payload = (attempt.snapshot_metadata or {}).get("approved_payload") or {}
     content = (payload.get("content") or attempt.snapshot_content or "").strip()
     offer_price = payload.get("offer_price")
@@ -76,9 +80,14 @@ async def _ui_matches_snapshot(page, expectations: dict) -> tuple[bool, str]:
     if duration is not None:
         duration_token = str(int(duration))
         selected = " ".join(fields.get("selected") or [])
-        if duration_token not in selected and duration_token not in haystack:
-            if not any(token in haystack for token in (f"{duration_token} день", f"{duration_token} дн")):
-                return False, f"missing duration {duration}"
+        if (
+            duration_token not in selected
+            and duration_token not in haystack
+            and not any(
+                token in haystack for token in (f"{duration_token} день", f"{duration_token} дн")
+            )
+        ):
+            return False, f"missing duration {duration}"
     return True, "ok"
 
 
@@ -228,7 +237,7 @@ async def _capture(project_id: str, out_dir: Path) -> dict:
 
     offer_urls = (
         f"https://kwork.ru/projects/{project_id}/view",
-        f"https://kwork.ru/manage_orders?tab=offers",
+        "https://kwork.ru/manage_orders?tab=offers",
         "https://kwork.ru/projects?tab=offers",
         f"https://kwork.ru/projects/{project_id}",
     )
@@ -299,9 +308,13 @@ async def _capture(project_id: str, out_dir: Path) -> dict:
                 if await _is_access_blocked(page):
                     continue
                 body = (await page.inner_text("body")).lower()
-                if project_id not in (await page.content()) and project_id not in body:
-                    if "tab=offers" not in url and f"/projects/{project_id}" not in url:
-                        continue
+                if (
+                    project_id not in (await page.content())
+                    and project_id not in body
+                    and "tab=offers" not in url
+                    and f"/projects/{project_id}" not in url
+                ):
+                    continue
                 if await _verify_offer_on_project_page(page, project_id):
                     for locator in (
                         page.locator("text=ваше предложение").locator("xpath=ancestor::*[self::div or self::section][1]"),

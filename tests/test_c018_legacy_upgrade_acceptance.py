@@ -92,7 +92,7 @@ async def test_upgrade_from_0004_preserves_job_proposal_links(ensure_at_head) ->
 
         version = await session.execute(text("SELECT version_num FROM alembic_version"))
         head = version.scalar_one()
-        assert head == "20261103_0011"
+        assert head == "20261218_0012"
 
         count = await session.execute(select(Job).where(Job.id == job_id))
         assert count.scalar_one_or_none() is not None

@@ -319,7 +319,9 @@ class JobPipelineService:
             else:
                 _transition_job_status(job, JOB_STATUS_FILTERED)
 
-            from app.services.telegram_review_status import close_telegram_pending_if_job_not_in_review
+            from app.services.telegram_review_status import (
+                close_telegram_pending_if_job_not_in_review,
+            )
 
             await close_telegram_pending_if_job_not_in_review(session, job)
 

@@ -30,7 +30,6 @@ import sys
 from pathlib import Path
 
 from app.services.weblancer_session import write_sanitized_storage
-from app.utils.storage_state import write_json_replacing
 
 DEFAULT_OUTPUT = Path("data/weblancer_session.json")
 IMPORT_DIR = Path("data/browser-imports")

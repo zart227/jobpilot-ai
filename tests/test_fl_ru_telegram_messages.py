@@ -1,9 +1,9 @@
 from app.services.fl_ru_browser import FL_RU_ORDER_CLOSED_ERROR, FL_RU_PAID_OFFERS_ERROR
 from app.telegram.bot import (
+    _send_outcome_is_order_closed,
     format_fl_ru_failure_message,
     format_send_outcome_message,
     format_weblancer_failure_message,
-    _send_outcome_is_order_closed,
 )
 
 

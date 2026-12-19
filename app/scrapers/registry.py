@@ -3,10 +3,10 @@ import structlog
 from app.config import get_settings
 from app.scrapers.base import BaseScraper
 from app.scrapers.fl_ru import FlRuScraper
-from app.scrapers.weblancer import WeblancerScraper
 from app.scrapers.generic import GenericMarketplaceScraper
 from app.scrapers.kwork import KworkScraper
 from app.scrapers.upwork import UpworkScraper
+from app.scrapers.weblancer import WeblancerScraper
 
 logger = structlog.get_logger(__name__)
 

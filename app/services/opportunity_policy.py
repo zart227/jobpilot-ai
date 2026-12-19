@@ -77,9 +77,9 @@ def kwork_assessment_rejection(
             return "assessment_required"
     except (ValueError, AttributeError):
         return "assessment_required"
-    if assessment.get("source_fingerprint") != kwork_opportunity_fingerprint(job):
-        if not ignore_stale:
-            return "assessment_stale"
+    fingerprint_mismatch = assessment.get("source_fingerprint") != kwork_opportunity_fingerprint(job)
+    if fingerprint_mismatch and not ignore_stale:
+        return "assessment_stale"
     hours, days = assessment.get("estimated_hours"), assessment.get("estimated_calendar_days")
     max_days = review_max_calendar_days()
     if (

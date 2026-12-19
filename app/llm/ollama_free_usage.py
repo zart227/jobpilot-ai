@@ -3,7 +3,6 @@
 import re
 from html.parser import HTMLParser
 
-
 _FREE_USAGE_INLINE_MARKERS = (
     "free usage covers",
     "free usage credits can be used with the following cloud models",
