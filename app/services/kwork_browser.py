@@ -1542,13 +1542,10 @@ async def _verify_approved_form(
         raise RuntimeError("Поля формы отсутствуют или неоднозначны: " + actual["error"])
     if not isinstance(actual, dict):
         raise RuntimeError("Текст формы не совпадает с одобренным")
+    # Trumbowyg submits the hidden textarea. A matching visible editor must not
+    # hide a different submitted body.
     if actual.get("content") != content:
-        editor_text = _normalize_offer_compare_text(actual.get("editor_content") or actual.get("content") or "")
-        approved_norm = _normalize_offer_compare_text(content)
-        if editor_text != approved_norm:
-            prefix_len = min(80, len(editor_text), len(approved_norm))
-            if prefix_len < 40 or editor_text[:prefix_len] != approved_norm[:prefix_len]:
-                raise RuntimeError("Текст формы не совпадает с одобренным")
+        raise RuntimeError("Текст формы не совпадает с одобренным")
     editor_text = _normalize_offer_compare_text(actual.get("editor_content") or "")
     approved_norm = _normalize_offer_compare_text(content)
     if editor_text != approved_norm:
