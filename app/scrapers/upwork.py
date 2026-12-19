@@ -297,6 +297,11 @@ class UpworkScraper(GenericMarketplaceScraper):
                 logger.warning("Upwork login failed", error=str(exc))
         return playwright, browser, page
 
+    async def _close_browser(self, playwright, browser) -> None:
+        from app.services.upwork_browser import close_browser
+
+        await close_browser(playwright, browser)
+
     async def scrape(self) -> list[NormalizedJob]:
         from app.services.upwork_browser import upwork_browser_proxy_candidates
 

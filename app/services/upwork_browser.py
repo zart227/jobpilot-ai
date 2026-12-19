@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import time
 from datetime import UTC, datetime
@@ -32,6 +33,10 @@ USER_AGENT = (
 DEBUG_DIR = Path("data/upwork_debug")
 _send_lock = asyncio.Lock()
 _CDP_PAGES: dict[int, list[Page]] = {}
+_CDP_ASYNC_LOCK = asyncio.Lock()
+_CDP_FILE_LOCK: _ExclusiveFileLock | None = None
+_CDP_LOCK_HELD = False
+_CDP_LOCK_TIMEOUT_SECONDS = 600.0
 
 
 class UpworkApiError(RuntimeError):
@@ -570,12 +575,150 @@ async def _save_storage_state(page: Page) -> None:
         logger.warning("Upwork storage state save failed", path=path_value, error=str(exc))
 
 
+class _ExclusiveFileLock:
+    """Cross-process lock so scrape, inbox and send do not share one Chrome at once."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._fh: Any = None
+
+    def acquire(self, timeout_seconds: float) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = os.fdopen(os.open(self.path, os.O_RDWR | os.O_CREAT), "r+b")
+        if handle.seek(0, os.SEEK_END) == 0:
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            try:
+                self._lock_handle(handle)
+                self._fh = handle
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    handle.close()
+                    raise TimeoutError("Upwork CDP lock timeout") from None
+                time.sleep(0.1)
+
+    def release(self) -> None:
+        handle = self._fh
+        self._fh = None
+        if handle is None:
+            return
+        try:
+            self._unlock_handle(handle)
+        finally:
+            handle.close()
+
+    @staticmethod
+    def _lock_handle(handle: Any) -> None:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    @staticmethod
+    def _unlock_handle(handle: Any) -> None:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            return
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _cdp_lock_path() -> Path:
+    storage_state = get_settings().upwork_storage_state.strip()
+    if storage_state:
+        return Path(storage_state).expanduser().resolve().parent / "upwork_cdp.lock"
+    return Path("data/upwork_cdp.lock")
+
+
+async def acquire_upwork_cdp_lock() -> None:
+    """Wait until this process owns the shared Upwork Chrome session."""
+    global _CDP_FILE_LOCK, _CDP_LOCK_HELD
+    await _CDP_ASYNC_LOCK.acquire()
+    lock = _ExclusiveFileLock(_cdp_lock_path())
+    try:
+        await asyncio.to_thread(lock.acquire, _CDP_LOCK_TIMEOUT_SECONDS)
+    except Exception:
+        _CDP_ASYNC_LOCK.release()
+        raise
+    _CDP_FILE_LOCK = lock
+    _CDP_LOCK_HELD = True
+
+
+async def release_upwork_cdp_lock() -> None:
+    """Release the shared Upwork Chrome session lock if this process holds it."""
+    global _CDP_FILE_LOCK, _CDP_LOCK_HELD
+    if not _CDP_LOCK_HELD:
+        return
+    lock = _CDP_FILE_LOCK
+    _CDP_FILE_LOCK = None
+    _CDP_LOCK_HELD = False
+    try:
+        if lock is not None:
+            await asyncio.to_thread(lock.release)
+    finally:
+        if _CDP_ASYNC_LOCK.locked():
+            _CDP_ASYNC_LOCK.release()
+
+
+def _open_context_pages(page: Page) -> list[Page]:
+    try:
+        return [item for item in page.context.pages if not item.is_closed()]
+    except Exception:
+        return [page]
+
+
+async def _keep_last_cdp_page(page: Page) -> None:
+    """Keep one tab alive so closing the JobPilot page does not quit Chrome and CDP."""
+    try:
+        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
+    except Exception as exc:
+        logger.warning("Upwork keeper tab refresh failed", error=type(exc).__name__)
+    logger.info("Upwork kept last Chrome tab open")
+
+
+async def _close_tracked_cdp_pages(browser: Browser) -> None:
+    for page in _CDP_PAGES.pop(id(browser), []):
+        try:
+            if len(_open_context_pages(page)) <= 1:
+                await _keep_last_cdp_page(page)
+                continue
+            await page.close()
+        except Exception as exc:
+            logger.warning("Upwork CDP page close failed", error=type(exc).__name__)
+    if not browser.contexts:
+        return
+    context = browser.contexts[0]
+    if context.pages:
+        return
+    try:
+        keeper = await context.new_page()
+        await _keep_last_cdp_page(keeper)
+    except Exception as exc:
+        logger.warning("Upwork keeper tab recreate failed", error=type(exc).__name__)
+
+
 async def launch_browser(*, proxy: str | None = None) -> tuple[Playwright, Browser, Page]:
     settings = get_settings()
     playwright = await async_playwright().start()
     browser: Browser | None = None
+    locked = False
     try:
         if settings.upwork_cdp_url.strip():
+            await acquire_upwork_cdp_lock()
+            locked = True
             browser = await playwright.chromium.connect_over_cdp(
                 settings.upwork_cdp_url.strip()
             )
@@ -620,21 +763,25 @@ async def launch_browser(*, proxy: str | None = None) -> tuple[Playwright, Brows
         return playwright, browser, page
     except BaseException:
         if browser is not None:
+            if settings.upwork_cdp_url.strip():
+                await _close_tracked_cdp_pages(browser)
             await browser.close()
         await playwright.stop()
+        if locked:
+            await release_upwork_cdp_lock()
         raise
 
 
 async def close_browser(playwright: Playwright, browser: Browser) -> None:
-    if get_settings().upwork_cdp_url.strip():
-        for page in _CDP_PAGES.pop(id(browser), []):
-            try:
-                await page.close()
-            except Exception:
-                pass
-    else:
-        await browser.close()
-    await playwright.stop()
+    try:
+        if get_settings().upwork_cdp_url.strip():
+            await _close_tracked_cdp_pages(browser)
+        else:
+            await browser.close()
+        await playwright.stop()
+    finally:
+        if get_settings().upwork_cdp_url.strip():
+            await release_upwork_cdp_lock()
 
 
 async def login(page: Page, email: str, password: str) -> bool:
@@ -726,31 +873,53 @@ async def open_messages_page(page: Page) -> bool:
 
 
 async def _read_api_context(page: Page) -> dict[str, str]:
-    return await page.evaluate(
-        """() => {
-          let token = "";
-          for (let i = 0; i < localStorage.length; i += 1) {
-            const key = localStorage.key(i);
-            if (key && key.endsWith("_api_token")) {
-              const value = localStorage.getItem(key) || "";
-              if (value) {
-                token = value;
-                break;
+    """Read Upwork API identity. user_uid is HttpOnly, so cookies come from the browser jar."""
+    evaluated: dict[str, str] = {}
+    try:
+        raw = await page.evaluate(
+            """() => {
+              let token = "";
+              for (let i = 0; i < localStorage.length; i += 1) {
+                const key = localStorage.key(i);
+                if (key && key.endsWith("_api_token")) {
+                  const value = localStorage.getItem(key) || "";
+                  if (value) {
+                    token = value;
+                    break;
+                  }
+                }
               }
-            }
-          }
-          const readCookie = (name) => {
-            const prefix = name + "=";
-            const part = document.cookie.split("; ").find((item) => item.startsWith(prefix));
-            return part ? decodeURIComponent(part.slice(prefix.length)) : "";
-          };
-          return {
-            token,
-            orgId: readCookie("current_organization_uid"),
-            userId: readCookie("user_uid"),
-          };
-        }"""
-    )
+              const readCookie = (name) => {
+                const prefix = name + "=";
+                const part = document.cookie.split("; ").find((item) => item.startsWith(prefix));
+                return part ? decodeURIComponent(part.slice(prefix.length)) : "";
+              };
+              return {
+                token,
+                orgId: readCookie("current_organization_uid"),
+                userId: readCookie("user_uid"),
+              };
+            }"""
+        )
+        if isinstance(raw, dict):
+            evaluated = {str(key): str(value or "") for key, value in raw.items()}
+    except Exception as exc:
+        logger.warning("Upwork API context page read failed", error=type(exc).__name__)
+    cookies: list[dict[str, Any]] = []
+    try:
+        cookies = await page.context.cookies("https://www.upwork.com")
+    except Exception as exc:
+        logger.warning("Upwork API context cookie read failed", error=type(exc).__name__)
+    cookie_map = {
+        str(cookie.get("name") or ""): str(cookie.get("value") or "")
+        for cookie in cookies
+        if cookie.get("name")
+    }
+    return {
+        "token": evaluated.get("token") or "",
+        "orgId": cookie_map.get("current_organization_uid") or evaluated.get("orgId") or "",
+        "userId": cookie_map.get("user_uid") or evaluated.get("userId") or "",
+    }
 
 
 async def wait_for_api_context(
