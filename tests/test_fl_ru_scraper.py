@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,10 @@ def test_fl_ru_external_id_from_project_url() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.environ.get("JOBPILOT_BROWSER_TESTS") != "1",
+    reason="explicit offline Chromium opt-in required",
+)
 async def test_fl_ru_extract_card_from_fixture() -> None:
     pytest.importorskip("playwright")
     from playwright.async_api import async_playwright

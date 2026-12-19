@@ -28,6 +28,12 @@ def _pg_bin(name: str) -> str | None:
     return shutil.which(name)
 
 
+def _proc_text(proc: subprocess.CompletedProcess[bytes]) -> str:
+    stderr = proc.stderr.decode() if proc.stderr else ""
+    stdout = proc.stdout.decode() if proc.stdout else ""
+    return stderr or stdout
+
+
 def _assert_drill_db_allowed(db_name: str) -> None:
     if db_name.endswith(("_test", "_drill")) or db_name == DRILL_DB:
         return
@@ -92,16 +98,22 @@ def _dump_and_restore(async_url: str, source_db: str, drill_db: str) -> None:
             capture_output=True,
             check=False,
         )
-        assert pg_dump.returncode == 0, pg_dump.stderr.decode()
+        assert pg_dump.returncode == 0, _proc_text(pg_dump)
+        # Newer pg_dump clients emit SET transaction_timeout, which PostgreSQL 16 rejects.
+        dump_sql = b"\n".join(
+            line
+            for line in pg_dump.stdout.splitlines()
+            if not line.startswith(b"SET transaction_timeout")
+        )
         with gzip.open(dump_path, "wb") as output:
-            output.write(pg_dump.stdout)
+            output.write(dump_sql)
         with gzip.open(dump_path, "rb") as dump_file:
             restore = subprocess.run([_pg_bin("psql"), *connect, "-v", "ON_ERROR_STOP=1", "-d", drill_db],
                 env=env,
                 input=dump_file.read(),
                 check=False,
             )
-        assert restore.returncode == 0, restore.stderr.decode() if restore.stderr else restore.stdout.decode()
+        assert restore.returncode == 0, _proc_text(restore)
 
 
 @pytest.fixture

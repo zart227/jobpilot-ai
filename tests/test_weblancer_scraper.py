@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,10 @@ def test_weblancer_project_id_from_url() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.environ.get("JOBPILOT_BROWSER_TESTS") != "1",
+    reason="explicit offline Chromium opt-in required",
+)
 async def test_weblancer_extract_modern_row_from_fixture() -> None:
     pytest.importorskip("playwright")
     from playwright.async_api import async_playwright
