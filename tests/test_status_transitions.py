@@ -40,6 +40,8 @@ def test_job_processing_transition_table() -> None:
     assert allows_job_processing_transition(JOB_STATUS_SCORED, JOB_STATUS_PENDING_APPROVAL)
     assert not allows_job_processing_transition(JOB_STATUS_SENT, JOB_STATUS_NEW)
     assert not allows_job_processing_transition(JOB_STATUS_PENDING_APPROVAL, JOB_STATUS_NEW)
+    assert allows_job_processing_transition("permanent_error", "retryable_error")
+    assert allows_job_processing_transition("permanent_error", "filtered")
 
 
 def test_proposal_and_telegram_approval_transitions() -> None:

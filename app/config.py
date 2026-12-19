@@ -553,6 +553,27 @@ class Settings(BaseSettings):
         ge=1,
         alias="JOB_PROCESSING_MAX_ATTEMPTS",
     )
+    quota_job_recovery_enabled: bool = Field(
+        default=True,
+        alias="QUOTA_JOB_RECOVERY_ENABLED",
+        description="Recheck quota-failed jobs for closure and return open ones to the queue",
+    )
+    quota_job_recovery_interval_minutes: int = Field(
+        default=15,
+        ge=5,
+        alias="QUOTA_JOB_RECOVERY_INTERVAL_MINUTES",
+    )
+    quota_job_recovery_cooldown_minutes: int = Field(
+        default=15,
+        ge=1,
+        alias="QUOTA_JOB_RECOVERY_COOLDOWN_MINUTES",
+    )
+    quota_job_recovery_batch_size: int = Field(
+        default=20,
+        ge=1,
+        le=50,
+        alias="QUOTA_JOB_RECOVERY_BATCH_SIZE",
+    )
     kwork_pause_block_inbox_on_connects: bool = Field(
         default=False,
         alias="KWORK_PAUSE_BLOCK_INBOX_ON_CONNECTS",

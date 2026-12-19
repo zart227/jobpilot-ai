@@ -113,6 +113,7 @@ _UPWORK_ORDER_CLOSED_MARKERS = (
     "this job is no longer available",
     "this job is closed",
     "job is no longer available",
+    "this job is private",
 )
 
 
@@ -130,6 +131,7 @@ def is_upwork_order_closed_error(error: str | None) -> bool:
             "this job is no longer available",
             "job is no longer available",
             "this job is closed",
+            "this job is private",
         )
     )
 

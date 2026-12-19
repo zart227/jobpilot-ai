@@ -31,6 +31,10 @@ def test_celery_beat_includes_outbox_delivery():
     assert schedule["deliver-notification-outbox"]["task"] == (
         "app.tasks.scrape_tasks.deliver_notification_outbox"
     )
+    assert "recover-quota-failed-jobs" in schedule
+    assert schedule["recover-quota-failed-jobs"]["task"] == (
+        "app.tasks.scrape_tasks.recover_quota_failed_jobs"
+    )
 
 
 def test_readiness_issues_when_alembic_behind_head():

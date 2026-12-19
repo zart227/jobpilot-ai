@@ -28,6 +28,7 @@ from app.services.kwork_pause import (
     is_kwork_offers_paused,
 )
 from app.services.notification_outbox import deliver_notification_outbox
+from app.services.quota_job_recovery import recover_quota_failed_jobs as recover_quota_jobs
 from app.services.upwork_inbox import check_upwork_inbox as run_upwork_inbox_check
 from app.tasks.async_runner import run_async as _run_async
 from app.telegram.bot import notify_new_proposal
@@ -236,6 +237,7 @@ async def _scrape_and_process() -> dict:
                         failed_jobs += 1
                     logger.error("Failed to release job claim", job_id=str(job_id), error=str(exc))
 
+    quota = await recover_quota_jobs()
     queued = await _queue_unprocessed_jobs(exclude=scraped_ids)
     logger.info(
         "JobPilot AI scrape complete",
@@ -243,6 +245,8 @@ async def _scrape_and_process() -> dict:
         notified=notified,
         scraped=len(scraped_ids),
         queued_reprocess=queued,
+        quota_requeued=quota.get("requeued", 0),
+        quota_closed=quota.get("closed", 0),
         failed_sources=failed_sources,
         failed_jobs=failed_jobs,
     )
@@ -296,14 +300,29 @@ def reprocess_pending_jobs() -> dict:
     return _run_async(_reprocess_pending())
 
 
+@celery_app.task(name="app.tasks.scrape_tasks.recover_quota_failed_jobs")
+def recover_quota_failed_jobs() -> dict:
+    quota = _run_async(recover_quota_jobs())
+    queued = 0
+    if quota.get("requeued"):
+        queued = _run_async(_queue_unprocessed_jobs())
+    return {**quota, "queued": queued}
+
+
 async def _reprocess_pending() -> dict:
     if is_kwork_offers_paused() and get_settings().enabled_scrapers.strip() == "kwork":
         reason = get_kwork_pause_reason()
         logger.info("JobPilot AI skip reprocess while Kwork paused", reason=reason)
         return {"queued": 0, "kwork_paused": True, "pause_reason": reason}
     recovered = await recover_stale_job_claims()
+    quota = await recover_quota_jobs()
     queued = await _queue_unprocessed_jobs()
-    return {"queued": queued, "stale_claims_recovered": recovered}
+    return {
+        "queued": queued,
+        "stale_claims_recovered": recovered,
+        "quota_requeued": quota.get("requeued", 0),
+        "quota_closed": quota.get("closed", 0),
+    }
 
 
 async def _process_job(job_id: uuid.UUID) -> dict:

@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.services.upwork_browser import _submit_proposal
+from app.services.upwork_browser import (
+    _submit_proposal,
+    _upwork_order_closed_in_body,
+    is_upwork_order_closed_error,
+)
 
 CLOSED_JOB_URL = (
     "https://www.upwork.com/jobs/Problem-with-the-web-forms-website_"
@@ -16,6 +20,10 @@ CLOSED_JOB_BODY = (
 OPEN_JOB_BODY = (
     "Fix One Full-Stack Frontend-to-Backend Bug Apply Now "
     "Submit a proposal for this job"
+)
+PRIVATE_JOB_BODY = (
+    "Search Home Messages Opportunities Contracts Finances Uma undefined "
+    "Access denied This job is private. Only freelancers invited by the client can view it."
 )
 
 
@@ -88,3 +96,9 @@ async def test_submit_proposal_keeps_missing_apply_error_for_open_job() -> None:
     assert success is False
     assert error == "Не найдена кнопка отклика на Upwork"
     assert debug["error_label"] == "apply_button_missing"
+
+
+def test_private_upwork_job_counts_as_closed() -> None:
+    assert _upwork_order_closed_in_body(PRIVATE_JOB_BODY)
+    assert is_upwork_order_closed_error("This job is private")
+    assert not _upwork_order_closed_in_body(OPEN_JOB_BODY)

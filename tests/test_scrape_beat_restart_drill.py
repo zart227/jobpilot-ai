@@ -32,11 +32,16 @@ async def test_scrape_cycle_recover_stale_before_queue(monkeypatch):
         order.append("recover_stale")
         return 0
 
+    async def track_quota(*args, **kwargs):
+        order.append("recover_quota")
+        return {"requeued": 0, "closed": 0}
+
     async def track_queue(*args, **kwargs):
         order.append("queue_unprocessed")
         return 0
 
     monkeypatch.setattr(scrape_tasks, "recover_stale_job_claims", track_recover)
+    monkeypatch.setattr(scrape_tasks, "recover_quota_jobs", track_quota)
     monkeypatch.setattr(scrape_tasks, "_queue_unprocessed_jobs", track_queue)
     monkeypatch.setattr(scrape_tasks, "is_kwork_offers_paused", lambda: True)
     monkeypatch.setattr(scrape_tasks, "get_kwork_pause_reason", lambda: "test")
@@ -60,16 +65,21 @@ async def test_reprocess_pending_calls_stale_recovery_before_queue(monkeypatch):
         order.append("recover_stale")
         return 0
 
+    async def track_quota(*args, **kwargs):
+        order.append("recover_quota")
+        return {"requeued": 0, "closed": 0}
+
     async def track_queue(*args, **kwargs):
         order.append("queue_unprocessed")
         return 0
 
     monkeypatch.setattr(scrape_tasks, "recover_stale_job_claims", track_recover)
+    monkeypatch.setattr(scrape_tasks, "recover_quota_jobs", track_quota)
     monkeypatch.setattr(scrape_tasks, "_queue_unprocessed_jobs", track_queue)
     monkeypatch.setattr(scrape_tasks, "is_kwork_offers_paused", lambda: False)
 
     result = await scrape_tasks._reprocess_pending()
-    assert order == ["recover_stale", "queue_unprocessed"]
+    assert order == ["recover_stale", "recover_quota", "queue_unprocessed"]
     assert result["queued"] == 0
     assert result["stale_claims_recovered"] == 0
 
@@ -99,6 +109,10 @@ async def test_reprocess_pending_runs_queue_after_stale_recovery(monkeypatch, sh
 
     monkeypatch.setattr(scrape_tasks.process_single_job, "delay", fake_delay)
     monkeypatch.setattr(scrape_tasks, "is_kwork_offers_paused", lambda: False)
+    async def skip_quota(*args, **kwargs):
+        return {"requeued": 0, "closed": 0}
+
+    monkeypatch.setattr(scrape_tasks, "recover_quota_jobs", skip_quota)
 
     first = await scrape_tasks._reprocess_pending()
     assert first["queued"] >= 1

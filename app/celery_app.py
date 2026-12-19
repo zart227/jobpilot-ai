@@ -47,6 +47,10 @@ celery_app.conf.update(
             "task": "app.tasks.embedding_tasks.reindex_pending_embeddings",
             "schedule": timedelta(minutes=30),
         },
+        "recover-quota-failed-jobs": {
+            "task": "app.tasks.scrape_tasks.recover_quota_failed_jobs",
+            "schedule": timedelta(minutes=max(5, settings.quota_job_recovery_interval_minutes)),
+        },
     },
 )
 

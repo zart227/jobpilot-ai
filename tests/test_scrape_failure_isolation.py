@@ -13,6 +13,7 @@ from app.tasks import scrape_tasks
 def environment(monkeypatch):
     monkeypatch.setattr(scrape_tasks, "get_settings", lambda: Settings(_env_file=None))
     monkeypatch.setattr(scrape_tasks, "recover_stale_job_claims", AsyncMock())
+    monkeypatch.setattr(scrape_tasks, "recover_quota_jobs", AsyncMock(return_value={"requeued": 0, "closed": 0}))
     monkeypatch.setattr(scrape_tasks, "record_processing_error", AsyncMock())
     monkeypatch.setattr(scrape_tasks, "is_kwork_offers_paused", lambda: False)
     monkeypatch.setattr(scrape_tasks, "_refresh_kwork_pause_state", AsyncMock(return_value={}))
