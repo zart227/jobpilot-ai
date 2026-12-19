@@ -149,6 +149,31 @@ async def test_controls_from_another_form_fail_closed(page):
         await _verify_approved_form(page, CONTENT, 8500, 7)
 
 
+async def test_hidden_quantity_select_does_not_override_duration(page):
+    """Kwork keeps the chosen term in duration-select and a hidden v-select at 1."""
+    await set_approved_values(page)
+    await page.evaluate(
+        """() => {
+        const form = document.querySelector('form');
+        const hidden = document.createElement('div');
+        hidden.className = 'v-select';
+        hidden.style.display = 'none';
+        hidden.innerHTML = '<span class="vs__selected">1</span><input type="search" value="1">';
+        form.prepend(hidden);
+        const select = form.querySelector('.v-select:not([style*="display"])');
+        select.classList.add('duration-select');
+        const chip = select.querySelector('.vs__selected');
+        chip.textContent = '';
+        const option = document.createElement('input');
+        option.className = 'duration-select__selected-option';
+        option.value = '7 дней';
+        chip.append(option);
+        select.querySelector('input[placeholder="Срок выполнения"]').value = '';
+    }"""
+    )
+    await _verify_approved_form(page, CONTENT, 8500, 7)
+
+
 async def test_duplicate_selected_duration_fail_closed(page):
     await set_approved_values(page)
     await page.locator(".vs__selected").evaluate(

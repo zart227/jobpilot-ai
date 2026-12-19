@@ -1213,6 +1213,26 @@ async def _check_seller_ready(page: Page) -> tuple[bool, str | None]:
     return True, None
 
 
+def _normalize_duration_label(actual: str) -> str:
+    """Drop invisible characters and a vue-select clear glyph from a duration chip."""
+    text = re.sub(r"[\u200b\u200c\u200d\ufeff\u2060]", "", actual)
+    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"(?:\s|[×✕✖])+$", "", text).strip()
+
+
+def _duration_label_matches(actual: str, duration_days: int) -> bool:
+    """True when the chip is the approved number of days, not a longer option.
+
+    Kwork shows either «3 дня» or the short «3 дн.», and the selected node can
+    keep a trailing clear mark. «17 дней» must not match 7.
+    """
+    text = _normalize_duration_label(actual)
+    unit = r"(?:день|дня|дней|дн\.?|day|days)"
+    return (
+        re.fullmatch(rf"{int(duration_days)}(?:\s*{unit})?", text, re.IGNORECASE) is not None
+    )
+
+
 def validate_approved_submission(
     content: str,
     offer_price: int | None,
@@ -1410,10 +1430,24 @@ async def _verify_approved_form(
             return null;
         };
         const findDurationControl = () => {
+            const visible = (node) => node.getClientRects().length > 0;
+            const durationSelects = [...offerRoot.querySelectorAll('.duration-select')].filter(
+                visible
+            );
+            if (durationSelects.length > 1)
+                return null;
+            if (durationSelects.length === 1) {
+                const chosen = durationSelects[0].querySelector(
+                    'input.duration-select__selected-option'
+                ) || durationSelects[0].querySelector('input');
+                if (chosen) return chosen;
+            }
             for (const select of offerRoot.querySelectorAll('.v-select')) {
+                if (!visible(select) || select.classList.contains('duration-select'))
+                    continue;
                 const selected = select.querySelector('.vs__selected');
                 const label = (selected?.textContent || '').replace(/\\s+/g, ' ').trim();
-                if (/^\\d+$/.test(label) || /^\\d+\\s*(день|дня|дней|day|days)/i.test(label)) {
+                if (/^\\d+\\s*(день|дня|дней|дн\\.?|day|days)/i.test(label)) {
                     const input = select.querySelector('input');
                     if (input) return input;
                 }
@@ -1472,13 +1506,21 @@ async def _verify_approved_form(
                 return {error: 'different_forms'};
         }
         const select = durationInput.closest('.v-select');
-        let durationText = (durationInput.value || '').trim();
+        const selectedOption = select?.querySelector('input.duration-select__selected-option');
+        let durationText = (selectedOption?.value || durationInput.value || '').trim();
         if (select) {
             const selected = select.querySelectorAll('.vs__selected');
             if (selected.length > 1)
                 return {error: 'ambiguous_duration'};
-            if (selected.length >= 1)
-                durationText = (selected[0].textContent || '').trim() || durationText;
+            if (selected.length >= 1) {
+                const copy = selected[0].cloneNode(true);
+                copy.querySelectorAll('button, svg, .vs__deselect, input').forEach(
+                    (node) => node.remove()
+                );
+                const chip = (copy.textContent || '').replace(/\\s+/g, ' ').trim();
+                if (chip)
+                    durationText = chip;
+            }
         }
         if (!durationText)
             return {error: 'ambiguous_duration'};
@@ -1515,15 +1557,14 @@ async def _verify_approved_form(
             raise RuntimeError("Видимый текст формы не совпадает с одобренным")
     if actual.get("price") != str(offer_price):
         raise RuntimeError("Цена формы не совпадает с одобренной")
-    if not isinstance(actual.get("duration"), str) or not (
-        re.fullmatch(rf"{duration_days}", actual["duration"].strip())
-        or re.fullmatch(
-            rf"{duration_days}\s*(?:день|дня|дней|day|days)?",
-            actual["duration"].strip(),
-            re.IGNORECASE,
-        )
+    if not isinstance(actual.get("duration"), str) or not _duration_label_matches(
+        actual["duration"], duration_days
     ):
-        raise RuntimeError("Срок формы не совпадает с одобренным")
+        observed = _normalize_duration_label(str(actual.get("duration") or ""))
+        raise RuntimeError(
+            "Срок формы не совпадает с одобренным "
+            f"(на форме: {observed[:40]}, одобрено {duration_days})"
+        )
 
 
 async def _fill_offer_form(
@@ -1922,7 +1963,7 @@ async def submit_offer(
             payment_type_label=payment_type_label,
         )
     except RuntimeError as exc:
-        return False, str(exc), {"error_label": "approved_form_mismatch"}
+        return False, str(exc), {"error_label": "approved_form_mismatch", "steps": steps}
     clicked = await _click_submit_offer_button(page)
     if not clicked:
         return await _fail_offer(

@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.services.kwork_browser import (
+    _duration_label_matches,
     _select_duration,
     _verify_approved_form,
     validate_approved_submission,
@@ -41,6 +42,24 @@ async def test_readback_rejects_changed_form(field, value):
         await _verify_approved_form(
             SimpleNamespace(evaluate=AsyncMock(return_value=actual)), "x" * 150, 8500, 7
         )
+
+
+@pytest.mark.parametrize(
+    "label,days,accepted",
+    [
+        ("3 дня", 3, True),
+        ("3 дн.", 3, True),
+        ("3 дня×", 3, True),
+        ("3 дня\u200b", 3, True),
+        ("7 дней", 7, True),
+        ("1 день", 1, True),
+        ("17 дней", 7, False),
+        ("3 дня", 7, False),
+        ("500", 3, False),
+    ],
+)
+def test_duration_chip_accepts_kwork_labels_but_not_a_longer_option(label, days, accepted):
+    assert _duration_label_matches(label, days) is accepted
 
 
 @pytest.mark.asyncio
