@@ -127,6 +127,15 @@ class JobPipelineService:
                 ):
                     row.description = normalized.description
                     updated = True
+                if normalized.platform == "upwork" and normalized.raw_data:
+                    incoming_raw = {
+                        key: normalized.raw_data[key]
+                        for key in ("preferred_qualifications", "experience_level")
+                        if key in normalized.raw_data
+                    }
+                    if incoming_raw:
+                        row.raw_data = {**(row.raw_data or {}), **incoming_raw}
+                        updated = True
                 if normalized.platform != "kwork" and normalized.budget_max and (
                     not row.budget_max or (row.budget_max < 50 and normalized.budget_max >= 50)
                 ):
@@ -584,5 +593,9 @@ class JobPipelineService:
                     "client_evidence_revision": client_metadata.get("_evidence_revision"),
                     "listing_revision": (job.raw_data or {}).get("listing_revision"),
                     "opportunity_assessment": (job.raw_data or {}).get("opportunity_assessment"),
+                    "preferred_qualifications": (job.raw_data or {}).get(
+                        "preferred_qualifications"
+                    ),
+                    "experience_level": (job.raw_data or {}).get("experience_level"),
                 },
             }

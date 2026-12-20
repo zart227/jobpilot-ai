@@ -162,7 +162,17 @@ async def test_openrouter_auto_does_not_pick_paid_suffix_only():
          patch("app.llm.provider.AsyncOpenAI") as openai, \
          patch("app.llm.provider.OllamaProvider") as ollama:
         ollama.return_value.complete = AsyncMock(return_value="fallback")
-        provider = OpenRouterProvider(settings(OPENROUTER_MODEL="auto"), task=ModelTask.MAIN)
+        provider = OpenRouterProvider(
+            settings(
+                OPENROUTER_MODEL="auto",
+                OPENROUTER_FALLBACK_TO_GEMINI=False,
+                OPENROUTER_FALLBACK_TO_GROQ=False,
+                OPENROUTER_FALLBACK_TO_SAMBANOVA=False,
+                OPENROUTER_FALLBACK_TO_COHERE=False,
+                OPENROUTER_FALLBACK_TO_OLLAMA=False,
+            ),
+            task=ModelTask.MAIN,
+        )
         with pytest.raises(LLMServiceError, match="confirmed zero pricing"):
             await provider.complete("system", "user")
         ollama.assert_not_called()

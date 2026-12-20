@@ -585,7 +585,8 @@ class OpenRouterProvider(LLMProvider):
                     exclude=excluded,
                 )
             except LLMServiceError as exc:
-                if auto and excluded and self._fallback_ready():
+                no_usable_free_model = "confirmed zero pricing" in str(exc)
+                if auto and self._fallback_ready() and (excluded or no_usable_free_model):
                     logger.warning(
                         "OpenRouter auto models exhausted, falling back",
                         excluded_count=len(excluded),

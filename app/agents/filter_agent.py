@@ -15,6 +15,7 @@ from app.services.opportunity_policy import (
     review_first_ineligible_reason,
     review_max_calendar_days,
     review_max_working_hours,
+    upwork_qualification_rejection,
 )
 from app.services.pipeline_llm_ledger import append_stage_log
 from app.utils.developer_profile import resolve_developer_profile
@@ -77,6 +78,10 @@ class FilterAgent:
             )
             if reason:
                 return {"is_relevant": False, "relevance_reason": reason}
+        if platform == "upwork":
+            qualification_reason = upwork_qualification_rejection(job, self._settings)
+            if qualification_reason:
+                return {"is_relevant": False, "relevance_reason": qualification_reason}
         if job.get("platform") == "kwork":
             from app.services.kwork_portfolio_filter import job_requires_kwork_portfolio
 
@@ -137,7 +142,9 @@ Description: {description if job.get('platform') == 'kwork' else description[:20
 Budget: {budget_label}
 Required skills: {', '.join(job.get('skills', []))}
 Deadline: {job.get('deadline') or 'Not specified'}
-Client: {job.get('client_name', 'Unknown')} (rating: {job.get('client_rating')})"""
+Client: {job.get('client_name', 'Unknown')} (rating: {job.get('client_rating')})
+Experience level: {job.get('experience_level') or 'Not specified'}
+Preferred qualifications: {job.get('preferred_qualifications') or 'Not specified'}"""
 
         strategy = ""
         if quick_review:
@@ -183,7 +190,9 @@ For FL.ru (simple-order mode) use the same keys except minimum_price_rub may be 
                     or not assessment_hours_within_review_cap(hours, self._settings)
                     or needs_simple_assessment and simple_gate):
                     relevant = False
-                    reason = review_first_ineligible_reason(self._settings)
+                    generic = review_first_ineligible_reason(self._settings)
+                    detail = (parsed.reason or "").strip()
+                    reason = f"{generic}: {detail}" if detail else generic
                 if needs_kwork_assessment and parsed.minimum_price_rub is not None:
                     budget_cap = job.get("budget_max")
                     if budget_cap is not None and parsed.minimum_price_rub > budget_cap:

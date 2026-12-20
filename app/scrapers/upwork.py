@@ -103,6 +103,129 @@ def parse_upwork_client_detail(text: str) -> dict:
     }
 
 
+def parse_upwork_experience_level(text: str) -> str | None:
+    lower = text.lower()
+    if re.search(r"\bentry(?:\s+level)?\b", lower):
+        return "entry"
+    if re.search(r"\bintermediate\b", lower):
+        return "intermediate"
+    if re.search(r"\bexpert\b", lower):
+        return "expert"
+    return None
+
+
+def _qualification_money(number: str, suffix: str | None) -> float:
+    return _money_value(number, suffix)
+
+
+def parse_upwork_qualifications(text: str) -> dict:
+    """Read Preferred qualifications from an Upwork job page."""
+    normalized = text.replace("\xa0", " ")
+    section_match = re.search(
+        r"preferred qualifications(?P<section>.*?)(?:activity on this job|about the client|$)",
+        normalized,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if section_match:
+        normalized = section_match.group(0)
+    lower = normalized.lower()
+    if (
+        "preferred qualification" not in lower
+        and "job success" not in lower
+        and not re.search(
+            r"talent type|english level|hours billed|amount earned|earnings",
+            lower,
+        )
+    ):
+        return {}
+
+    result: dict = {}
+    talent = re.search(
+        r"talent type\s*[:\n]?\s*(independent|agenc(?:y|ies)|no preference)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if talent:
+        value = talent.group(1).lower()
+        result["talent_type"] = "agency" if value.startswith("agenc") else value.replace(" ", "_")
+
+    jss = re.search(
+        r"job success(?: score)?\s*[:\n]?\s*(?:at least\s*)?(\d{1,3})\s*%",
+        normalized,
+        re.IGNORECASE,
+    )
+    if jss:
+        result["job_success_min"] = int(jss.group(1))
+
+    english = re.search(
+        r"english(?: level)?\s*[:\n]?\s*(basic|conversational|fluent|native(?: or bilingual)?)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if english:
+        result["english_level"] = english.group(1).lower()
+
+    hours = re.search(
+        r"(?:hours billed|billed hours)\s*[:\n]?\s*(?:at least\s*)?(\d[\d,]*)\s*\+?",
+        normalized,
+        re.IGNORECASE,
+    )
+    if hours:
+        result["hours_billed_min"] = int(hours.group(1).replace(",", ""))
+
+    earned = re.search(
+        r"(?:amount earned|earnings|earned)\s*[:\n]?\s*(?:at least\s*)?\$\s*([\d,]+(?:\.\d+)?)\s*([KkMm])?\s*\+?",
+        normalized,
+        re.IGNORECASE,
+    )
+    if earned:
+        result["earnings_min_usd"] = _qualification_money(earned.group(1), earned.group(2))
+
+    location = re.search(
+        r"(?:location|preferred location)\s*[:\n]\s*([^\n]+)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if location:
+        value = location.group(1).strip(" .")
+        if value and value.lower() not in {"anywhere", "no preference", "worldwide"}:
+            result["location"] = value
+    return result
+
+
+def upwork_search_urls_from_settings(settings) -> list[str]:
+    raw = (getattr(settings, "upwork_search_urls", "") or "").strip()
+    if raw:
+        urls = [part.strip() for part in raw.split(",") if part.strip()]
+        if urls:
+            return urls
+    return [settings.upwork_search_url]
+
+
+def merge_upwork_search_jobs(batches: list[list], limit: int = 50) -> list:
+    """Keep later web-stack queries from being crowded out by the first search URL."""
+    merged = []
+    seen: set[str] = set()
+    index = 0
+    while len(merged) < limit:
+        progressed = False
+        for batch in batches:
+            if index >= len(batch):
+                continue
+            progressed = True
+            job = batch[index]
+            if job.external_id in seen:
+                continue
+            seen.add(job.external_id)
+            merged.append(job)
+            if len(merged) >= limit:
+                return merged
+        if not progressed:
+            break
+        index += 1
+    return merged
+
+
 def parse_upwork_budget(text: str) -> tuple[float | None, float | None, str]:
     fixed = re.search(
         r"Est\.\s*budget:\s*\$([\d,]+(?:\.\d+)?)",
@@ -159,12 +282,7 @@ class UpworkScraper(GenericMarketplaceScraper):
         logger.info("JobPilot AI Upwork scraper initialized")
 
     def _search_urls(self) -> list[str]:
-        raw = (get_settings().upwork_search_urls or "").strip()
-        if raw:
-            urls = [part.strip() for part in raw.split(",") if part.strip()]
-            if urls:
-                return urls
-        return [self._url]
+        return upwork_search_urls_from_settings(get_settings())
 
     def _tile_client_eligible_for_detail(self, job: NormalizedJob) -> bool:
         client = job.client
@@ -206,7 +324,11 @@ class UpworkScraper(GenericMarketplaceScraper):
                     "completed_paid_orders": completed_paid,
                 },
             )
-            updates: dict = {"client": client}
+            raw_data = dict(job.raw_data or {})
+            experience_level = parse_upwork_experience_level(tile_text)
+            if experience_level:
+                raw_data["experience_level"] = experience_level
+            updates: dict = {"client": client, "raw_data": raw_data}
             if budget_min is not None:
                 updates.update(
                     {
@@ -223,8 +345,10 @@ class UpworkScraper(GenericMarketplaceScraper):
     async def _enrich_client_detail(self, page, job: NormalizedJob) -> NormalizedJob:
         if not job.url:
             return job
+        page_text = ""
         try:
             await page.goto(job.url, wait_until="domcontentloaded", timeout=45000)
+            page_text = (await page.inner_text("body")) or ""
             container = page.locator('[data-test="about-client-container"]').first
             try:
                 await container.wait_for(state="visible", timeout=25000)
@@ -234,7 +358,7 @@ class UpworkScraper(GenericMarketplaceScraper):
                     title=job.title,
                     url=job.url,
                 )
-                return job
+                return self._with_qualifications(job, page_text)
             detail = parse_upwork_client_detail(await container.inner_text())
         except Exception as exc:
             logger.warning(
@@ -242,7 +366,7 @@ class UpworkScraper(GenericMarketplaceScraper):
                 title=job.title,
                 error=str(exc),
             )
-            return job
+            return self._with_qualifications(job, page_text)
         existing = job.client or ClientInfo()
         metadata = dict(existing.metadata or {})
         for key in (
@@ -274,7 +398,19 @@ class UpworkScraper(GenericMarketplaceScraper):
                 "metadata": metadata,
             }
         )
-        return job.model_copy(update={"client": client})
+        return self._with_qualifications(job.model_copy(update={"client": client}), page_text)
+
+    def _with_qualifications(self, job: NormalizedJob, page_text: str) -> NormalizedJob:
+        qualifications = parse_upwork_qualifications(page_text)
+        experience_level = parse_upwork_experience_level(page_text)
+        if not qualifications and not experience_level:
+            return job
+        raw_data = dict(job.raw_data or {})
+        if qualifications:
+            raw_data["preferred_qualifications"] = qualifications
+        if experience_level:
+            raw_data["experience_level"] = experience_level
+        return job.model_copy(update={"raw_data": raw_data})
 
     async def _launch_browser(self, proxy: str | None = None):
         from app.services.upwork_browser import launch_browser, login
@@ -313,6 +449,7 @@ class UpworkScraper(GenericMarketplaceScraper):
             try:
                 playwright, browser, page = await self._launch_browser(proxy=proxy)
                 seen_ids: set[str] = set()
+                batches: list[list[NormalizedJob]] = []
                 for search_url in self._search_urls():
                     await page.goto(search_url, wait_until="domcontentloaded", timeout=60000)
                     try:
@@ -327,13 +464,14 @@ class UpworkScraper(GenericMarketplaceScraper):
                         count=count,
                         url=search_url,
                     )
+                    batch: list[NormalizedJob] = []
                     for index in range(min(count, 50)):
                         job = await self._extract_card(cards.nth(index), index)
                         if job and job.external_id not in seen_ids:
-                            jobs.append(job)
+                            batch.append(job)
                             seen_ids.add(job.external_id)
-                    if len(jobs) >= 50:
-                        break
+                    batches.append(batch)
+                jobs = merge_upwork_search_jobs(batches, limit=50)
                 if jobs:
                     enriched: list[NormalizedJob] = []
                     for job in jobs:

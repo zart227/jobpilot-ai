@@ -196,6 +196,76 @@ def client_rejection(
     return None
 
 
+_ENGLISH_RANK = {
+    "basic": 1,
+    "conversational": 2,
+    "fluent": 3,
+    "native": 4,
+    "native or bilingual": 4,
+}
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def upwork_qualification_rejection(job: dict, settings) -> str | None:
+    """Reject only when a known freelancer metric clearly misses a job preference."""
+    if job.get("platform") != "upwork":
+        return None
+    qualifications = job.get("preferred_qualifications") or {}
+    if not isinstance(qualifications, dict) or not qualifications:
+        return None
+
+    talent_needed = str(qualifications.get("talent_type") or "").strip().lower()
+    talent_have = str(getattr(settings, "upwork_developer_talent_type", "") or "").strip().lower()
+    if talent_needed in {"independent", "agency"} and talent_have and talent_needed != talent_have:
+        return f"Заказчик Upwork предпочитает {talent_needed}, профиль: {talent_have}"
+
+    jss_min = _optional_float(qualifications.get("job_success_min"))
+    jss_have = _optional_float(getattr(settings, "upwork_developer_job_success", None))
+    if jss_min is not None and jss_have is not None and jss_have < jss_min:
+        return f"Требуется Job Success Score от {jss_min:g}%, в профиле {jss_have:g}%"
+
+    hours_min = _optional_float(qualifications.get("hours_billed_min"))
+    hours_have = _optional_float(getattr(settings, "upwork_developer_hours_billed", None))
+    if hours_min is not None and hours_have is not None and hours_have < hours_min:
+        return f"Требуется от {hours_min:g} часов на Upwork, в профиле {hours_have:g}"
+
+    earned_min = _optional_float(qualifications.get("earnings_min_usd"))
+    earned_have = _optional_float(getattr(settings, "upwork_developer_earnings_usd", None))
+    if earned_min is not None and earned_have is not None and earned_have < earned_min:
+        return f"Требуется заработок на Upwork от ${earned_min:g}, в профиле ${earned_have:g}"
+
+    english_needed = str(qualifications.get("english_level") or "").strip().lower()
+    english_have = str(getattr(settings, "upwork_developer_english", "") or "").strip().lower()
+    if english_needed and english_have:
+        needed_rank = _ENGLISH_RANK.get(english_needed)
+        have_rank = _ENGLISH_RANK.get(english_have)
+        if needed_rank and have_rank and have_rank < needed_rank:
+            return f"Требуется английский {english_needed}, в профиле {english_have}"
+
+    location_needed = str(qualifications.get("location") or "").strip().lower()
+    location_have = str(getattr(settings, "upwork_developer_location", "") or "").strip().lower()
+    if (
+        location_needed
+        and location_have
+        and location_have not in location_needed
+        and location_needed not in location_have
+    ):
+        return (
+            "Локация профиля Upwork не совпадает с предпочтением заказчика: "
+            f"{qualifications.get('location')}"
+        )
+    return None
+
+
 def parse_buyer_history(text: str) -> dict:
     """Only explicit buyer labels count; seller reviews and closed projects do not."""
     text = text.replace("\xa0", " ")

@@ -9,9 +9,11 @@ import pytest
 from openai import APIStatusError
 
 from app.config import Settings
+from app.llm.errors import LLMServiceError
 from app.llm.model_catalog import (
     ModelTask,
     invalidate_openrouter_catalog,
+    mark_openrouter_model_unavailable,
     select_openrouter_free_model,
 )
 from app.llm.provider import OpenRouterProvider
@@ -118,3 +120,73 @@ async def test_auto_falls_back_to_ollama_after_free_models_exhausted():
     assert result == "ollama-result"
     assert create.await_count == 2
     ollama.return_value.complete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_auto_falls_back_when_every_free_model_is_cooling_down():
+    catalog = [_record("vendor/a-free")]
+    mark_openrouter_model_unavailable("vendor/a-free", seconds=300)
+    gemini = AsyncMock(return_value="gemini-result")
+    with patch("app.llm.provider.get_proxy_candidates", return_value=[None]), \
+         patch("app.llm.provider.AsyncOpenAI") as openai, \
+         patch(
+             "app.llm.model_catalog.fetch_openrouter_models",
+             AsyncMock(return_value=catalog),
+         ), \
+         patch("app.llm.provider.GeminiProvider") as gemini_cls:
+        gemini_cls.return_value.complete = gemini
+        gemini_cls.return_value.consume_last_call_usage = lambda: None
+        provider = OpenRouterProvider(
+            settings(
+                OPENROUTER_FALLBACK_TO_GEMINI=True,
+                GEMINI_API_KEY="gemini-key",
+            ),
+            task=ModelTask.SCORING,
+        )
+        result = await provider.complete("system", "user")
+
+    assert result == "gemini-result"
+    gemini.assert_awaited_once()
+    openai.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_auto_falls_back_when_catalog_has_no_confirmed_free_model():
+    catalog = [
+        {
+            "id": "vendor/fake:free",
+            "context_length": 8192,
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0.00001", "completion": "0", "request": "0", "image": "0"},
+        }
+    ]
+    gemini = AsyncMock(return_value="gemini-result")
+    with patch("app.llm.provider.get_proxy_candidates", return_value=[None]), \
+         patch("app.llm.provider.AsyncOpenAI") as openai, \
+         patch(
+             "app.llm.model_catalog.fetch_openrouter_models",
+             AsyncMock(return_value=catalog),
+         ), \
+         patch("app.llm.provider.GeminiProvider") as gemini_cls:
+        gemini_cls.return_value.complete = gemini
+        gemini_cls.return_value.consume_last_call_usage = lambda: None
+        provider = OpenRouterProvider(
+            settings(
+                OPENROUTER_FALLBACK_TO_GEMINI=True,
+                GEMINI_API_KEY="gemini-key",
+            ),
+            task=ModelTask.SIMPLE,
+        )
+        result = await provider.complete("system", "user")
+
+    assert result == "gemini-result"
+    gemini.assert_awaited_once()
+    openai.assert_not_called()
+
+
+def test_select_cooling_free_model_is_retryable():
+    catalog = [_record("vendor/a-free")]
+    mark_openrouter_model_unavailable("vendor/a-free", seconds=300)
+    with pytest.raises(LLMServiceError, match="confirmed zero pricing") as raised:
+        select_openrouter_free_model(catalog, task=ModelTask.SCORING, prefer_csv="")
+    assert raised.value.retryable is True

@@ -351,6 +351,36 @@ class Settings(BaseSettings):
         alias="UPWORK_CLIENT_MIN_HIRE_PERCENT",
         description="Minimum Upwork client hire rate before applying",
     )
+    upwork_developer_talent_type: str = Field(
+        default="independent",
+        alias="UPWORK_DEVELOPER_TALENT_TYPE",
+        description="Freelancer talent type used against Upwork preferred qualifications",
+    )
+    upwork_developer_job_success: float | None = Field(
+        default=None,
+        alias="UPWORK_DEVELOPER_JOB_SUCCESS",
+        description="Known Upwork Job Success Score; empty skips JSS mismatch checks",
+    )
+    upwork_developer_hours_billed: float | None = Field(
+        default=None,
+        alias="UPWORK_DEVELOPER_HOURS_BILLED",
+        description="Known Upwork hours billed; empty skips hours mismatch checks",
+    )
+    upwork_developer_earnings_usd: float | None = Field(
+        default=None,
+        alias="UPWORK_DEVELOPER_EARNINGS_USD",
+        description="Known Upwork earnings in USD; empty skips earnings mismatch checks",
+    )
+    upwork_developer_english: str = Field(
+        default="",
+        alias="UPWORK_DEVELOPER_ENGLISH",
+        description="Known Upwork English level; empty skips English mismatch checks",
+    )
+    upwork_developer_location: str = Field(
+        default="",
+        alias="UPWORK_DEVELOPER_LOCATION",
+        description="Known Upwork freelancer location; empty skips location mismatch checks",
+    )
 
     scrape_interval_minutes: int = Field(default=30, alias="SCRAPE_INTERVAL_MINUTES")
     enabled_scrapers: str = Field(default="generic,kwork", alias="ENABLED_SCRAPERS")
@@ -742,6 +772,19 @@ class Settings(BaseSettings):
         ge=1,
         alias="EMBEDDING_DIMENSIONS",
     )
+
+    @field_validator(
+        "upwork_developer_job_success",
+        "upwork_developer_hours_billed",
+        "upwork_developer_earnings_usd",
+        "upwork_developer_hourly_rate",
+        mode="before",
+    )
+    @classmethod
+    def _empty_optional_float(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
 
     @field_validator("generic_scraper_selectors")
     @classmethod

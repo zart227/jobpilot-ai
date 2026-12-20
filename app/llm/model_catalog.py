@@ -198,22 +198,24 @@ def select_openrouter_free_model(
     min_context = _min_context_for_task(task)
     skipped = {item.strip() for item in (exclude or set()) if item and item.strip()}
     candidates: list[str] = []
+    cooling_or_excluded = False
     for record in records:
         model_id = str(record.get("id") or "").strip()
-        if not model_id or is_auto_model_name(model_id) or model_id in skipped:
-            continue
-        if not _openrouter_model_available(model_id):
+        if not model_id or is_auto_model_name(model_id):
             continue
         if not _openrouter_supports_chat(record, min_context=min_context):
             continue
         if not openrouter_model_is_confirmed_free(record.get("pricing")):
+            continue
+        if model_id in skipped or not _openrouter_model_available(model_id):
+            cooling_or_excluded = True
             continue
         candidates.append(model_id)
     if not candidates:
         raise LLMServiceError(
             LLMErrorKind.SERVER,
             "No OpenRouter model with confirmed zero pricing for chat completion",
-            retryable=False,
+            retryable=cooling_or_excluded,
         )
     last_good = _openrouter_last_good.get(task.value)
     if last_good in candidates and not prefer_csv.strip():
