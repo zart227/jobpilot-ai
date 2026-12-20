@@ -138,7 +138,7 @@ Bio: {profile["bio"]}
 Job posting:
 Platform: {job.get('platform', 'unknown')}
 Title: {job.get('title', '')}
-Description: {description if job.get('platform') == 'kwork' else description[:2000]}
+Description: {description if job.get('platform') in ('kwork', 'upwork') else description[:2000]}
 Budget: {budget_label}
 Required skills: {', '.join(job.get('skills', []))}
 Deadline: {job.get('deadline') or 'Not specified'}
@@ -158,6 +158,12 @@ Prefer one bug fix, a small script, one API or site change, a parser, or a small
 Reject full products, multi-feature systems, vague scope, ongoing work, unknown effort,
 and non-programming tasks.
 Low payment is acceptable. Never infer small effort only from a low budget or the word 'simple'.
+Estimate hours from the actual deliverable, stack, testing, revisions and unknowns.
+A title such as 'one bug' or 'simple' is not evidence of small effort.
+If there are missing bug details, an unknown stack, or no done criteria, set scope_clear=false
+and complexity to moderate or complex.
+Production systems, performance work, and mixed specialist stacks are moderate or complex.
+complexity=simple only for one bounded deliverable with a known stack and clear done criteria.
 Return estimated_hours (number), estimated_calendar_days (number, including dependencies
 and waiting time), scope_clear (boolean), complexity (simple, moderate or complex).
 If calendar duration is uncertain, set estimated_calendar_days to null.
@@ -176,7 +182,12 @@ For FL.ru (simple-order mode) use the same keys except minimum_price_rub may be 
             relevant = parsed.relevant
             reason = parsed.reason
             needs_kwork_assessment = job.get("platform") == "kwork"
-            needs_simple_assessment = needs_kwork_assessment or fl_ru_simple or weblancer_simple
+            needs_simple_assessment = (
+                needs_kwork_assessment
+                or fl_ru_simple
+                or weblancer_simple
+                or job.get("platform") == "upwork"
+            )
             if quick_review:
                 hours = parsed.estimated_hours
                 simple_gate = (

@@ -58,7 +58,11 @@ Scoring weights (must apply):
 
 Job posting:
 Title: {job.get('title', '')}
-Description: {job.get('description', '')[:2000]}
+Description: {
+            job.get('description', '')
+            if job.get('platform') in ('kwork', 'upwork')
+            else job.get('description', '')[:2000]
+        }
 Budget: {job.get('budget_min')} - {job.get('budget_max')} {job.get('budget_currency', 'USD')}
 Skills required: {', '.join(job.get('skills', []))}
 Client: {job.get('client_name')} | Rating: {job.get('client_rating')} | Reviews: {job.get('client_reviews', 0)}
