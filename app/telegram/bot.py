@@ -312,6 +312,16 @@ def format_job_alert(job: Job, proposal: Proposal, score: int | None) -> str:
         if offer:
             offer_line = f"<b>Предлагаем:</b> {html.escape(offer)}\n"
 
+    connects_line = ""
+    if job.platform == "upwork":
+        connects_required = (job.raw_data or {}).get("connects_required")
+        if type(connects_required) is int and connects_required > 0:
+            connects_line = f"<b>Коннекты:</b> {connects_required}\n"
+        else:
+            connects_line = "<b>Коннекты:</b> не указаны\n"
+    elif job.platform == "kwork":
+        connects_line = "<b>Коннекты:</b> 1\n"
+
     preview = sanitize_proposal_text(proposal.content[:800])
     if len(proposal.content) > 800:
         preview += "..."
@@ -373,6 +383,7 @@ def format_job_alert(job: Job, proposal: Proposal, score: int | None) -> str:
         f"<b>Platform:</b> {html.escape(job.platform)}\n"
         f"<b>Budget:</b> {html.escape(budget)}\n"
         f"{offer_line}"
+        f"{connects_line}"
         f"{buyer_line}"
         f"<b>Score:</b> {score or 0}/100\n"
         f"{breakdown_line}\n"

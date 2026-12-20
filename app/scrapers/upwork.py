@@ -11,6 +11,19 @@ from app.scrapers.generic import GenericMarketplaceScraper
 logger = structlog.get_logger(__name__)
 
 
+def parse_upwork_connects_required(text: str) -> int | None:
+    """Read the proposal Connects cost from an Upwork job page or tile."""
+    match = re.search(
+        r"send a proposal for:\s*(\d+)\s*connects?",
+        text or "",
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    cost = int(match.group(1))
+    return cost if cost > 0 else None
+
+
 def parse_upwork_client_stats(text: str) -> dict:
     lower = text.lower()
     payment_verified = "payment verified" in lower and "payment unverified" not in lower
@@ -328,6 +341,9 @@ class UpworkScraper(GenericMarketplaceScraper):
             experience_level = parse_upwork_experience_level(tile_text)
             if experience_level:
                 raw_data["experience_level"] = experience_level
+            connects_required = parse_upwork_connects_required(tile_text)
+            if connects_required is not None:
+                raw_data["connects_required"] = connects_required
             updates: dict = {"client": client, "raw_data": raw_data}
             if budget_min is not None:
                 updates.update(
@@ -403,13 +419,16 @@ class UpworkScraper(GenericMarketplaceScraper):
     def _with_qualifications(self, job: NormalizedJob, page_text: str) -> NormalizedJob:
         qualifications = parse_upwork_qualifications(page_text)
         experience_level = parse_upwork_experience_level(page_text)
-        if not qualifications and not experience_level:
+        connects_required = parse_upwork_connects_required(page_text)
+        if not qualifications and not experience_level and connects_required is None:
             return job
         raw_data = dict(job.raw_data or {})
         if qualifications:
             raw_data["preferred_qualifications"] = qualifications
         if experience_level:
             raw_data["experience_level"] = experience_level
+        if connects_required is not None:
+            raw_data["connects_required"] = connects_required
         return job.model_copy(update={"raw_data": raw_data})
 
     async def _launch_browser(self, proxy: str | None = None):

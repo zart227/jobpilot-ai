@@ -130,7 +130,11 @@ class JobPipelineService:
                 if normalized.platform == "upwork" and normalized.raw_data:
                     incoming_raw = {
                         key: normalized.raw_data[key]
-                        for key in ("preferred_qualifications", "experience_level")
+                        for key in (
+                            "preferred_qualifications",
+                            "experience_level",
+                            "connects_required",
+                        )
                         if key in normalized.raw_data
                     }
                     if incoming_raw:
