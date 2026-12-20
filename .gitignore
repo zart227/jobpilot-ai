@@ -40,6 +40,7 @@ data/dev_agent_logs/
 data/cursor_bridge.log
 proxy-lists/
 .pytest_cache/
+pytest-of-*/
 .ruff_cache/
 .mypy_cache/
 *.log
@@ -53,3 +54,6 @@ temp/
 data/simulation_signoff.json
 data/acceptance-evidence/
 data/kwork_session.json.bak.*
+
+# One-off repair for a single Kwork order; keep it local.
+scripts/ops_repair_kwork_3279827_snapshot.py
