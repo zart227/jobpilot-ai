@@ -15,6 +15,10 @@ data/weblancer_session.json
 data/upwork_session.json
 data/upwork_chrome_profile/
 data/upwork_cdp.lock
+data/upwork_cdp.busy
+data/upwork_chrome_watchdog.pid
+data/upwork_chrome_watchdog.out.log
+data/upwork_chrome_watchdog.err.log
 data/upwork_debug/
 data/upwork_inbox_state.json
 data/upwork_connects.json

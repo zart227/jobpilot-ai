@@ -288,8 +288,22 @@ def _mark_alert_sent(settings: Settings, level: str) -> None:
     )
 
 
+def ollama_is_in_use(settings: Settings) -> bool:
+    if settings.llm_simple_provider == "ollama":
+        return True
+    return bool(
+        settings.openrouter_fallback_to_ollama
+        and (
+            settings.llm_provider == "openrouter"
+            or settings.llm_simple_provider == "openrouter"
+        )
+    )
+
+
 async def maybe_notify_ollama_usage_warning(settings: Settings, bot) -> bool:
     if not settings.telegram_admin_chat_id:
+        return False
+    if not ollama_is_in_use(settings):
         return False
     if not _cookies_configured(settings) and not settings.ollama_api_key:
         return False

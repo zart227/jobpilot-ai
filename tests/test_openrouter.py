@@ -18,6 +18,7 @@ def config(**updates):
         'LLM_PROVIDER': 'openrouter', 'LLM_SIMPLE_PROVIDER': 'openrouter',
         'OPENROUTER_API_KEY': 'test-key', 'PROXY_ENABLED': False,
         'OPENROUTER_MODEL': 'main:free', 'OPENROUTER_SIMPLE_MODEL': 'small:free',
+        'OPENROUTER_FALLBACK_TO_OLLAMA': True,
         **updates,
     })
 

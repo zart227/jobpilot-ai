@@ -15,7 +15,7 @@ from app.config import Settings, get_settings
 
 logger = structlog.get_logger(__name__)
 
-ServiceName = Literal["openai", "telegram", "ollama", "openrouter"]
+ServiceName = Literal["openai", "telegram", "ollama", "openrouter", "gemini", "groq", "sambanova", "cohere"]
 _pool_cache: dict[str, ProxyRotator] = {}
 
 
@@ -130,6 +130,8 @@ def get_service_proxy_list(settings: Settings, service: ServiceName) -> Path | N
         list_value = settings.openai_proxy_list
     elif service == "openrouter":
         list_value = settings.openrouter_proxy_list
+    elif service in {"gemini", "groq", "sambanova", "cohere"}:
+        list_value = ""
     elif service == "ollama":
         list_value = settings.ollama_proxy_list or settings.openai_proxy_list
     else:

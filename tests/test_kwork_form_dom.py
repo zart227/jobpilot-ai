@@ -128,6 +128,16 @@ async def test_only_seventeen_days_never_becomes_seven(page):
     assert await page.locator(".vs__selected").inner_text() == "1 день"
 
 
+async def test_specified_form_min_is_checked_before_fill(page):
+    await page.locator('input[name="price"]').evaluate(
+        "element => element.placeholder = '4 000 - 60 000'"
+    )
+    with pytest.raises((RuntimeError, ValueError), match="минимум"):
+        await _fill_offer_form(page, CONTENT, 20000, 60000, offer_price=1500, duration_days=7)
+    assert await page.locator('input[name="price"]').input_value() == "5000"
+    assert await page.evaluate("window.submitCount") == 0
+
+
 async def test_client_side_price_clamp_is_detected_before_submit(page):
     await page.locator('input[name="price"]').evaluate("""element => {
         element.addEventListener('input', () => {element.value = '9000'});
@@ -257,6 +267,60 @@ async def test_approved_title_and_payment_fields_are_filled(page):
     await _verify_approved_form(
         page, CONTENT, 8500, 7, offer_title=title, payment_type_label=payment
     )
+    assert await page.evaluate("window.paymentClicked") is True
+
+
+async def test_legacy_safe_deal_selects_new_full_payment_order(page):
+    title = "Реализация формы — отклик"
+    await page.evaluate(
+        """() => {
+        const box = document.createElement('div');
+        box.className = 'trumbowyg-box';
+        const extra = document.createElement('div');
+        extra.className = 'trumbowyg-editor';
+        extra.setAttribute('placeholder', 'Введите название заказа');
+        extra.contentEditable = 'true';
+        const hidden = document.createElement('textarea');
+        hidden.name = 'order_title';
+        hidden.hidden = true;
+        box.append(extra, hidden);
+        document.querySelector('form').prepend(box);
+        const wrap = document.createElement('div');
+        wrap.className = 'offer-payment-type';
+        wrap.innerHTML = `
+            <div class="offer-payment-type__item">
+              <div class="offer-payment-type__title">Целиком, когда заказ выполнен</div>
+              <div class="offer-payment-type__text">Оплата поступит после успешного завершения всего заказа.</div>
+            </div>
+            <div class="offer-payment-type__item">
+              <div class="offer-payment-type__title">По мере выполнения задач</div>
+              <div class="offer-payment-type__text">Оплата поступит частями по мере выполнения согласованных задач.</div>
+            </div>`;
+        for (const item of wrap.querySelectorAll('.offer-payment-type__item')) {
+            item.addEventListener('click', () => {
+                wrap.querySelectorAll('.offer-payment-type__item').forEach(node => node.classList.remove('active'));
+                item.classList.add('active');
+            });
+        }
+        document.querySelector('form').append(wrap);
+    }"""
+    )
+    await _fill_offer_form(
+        page,
+        CONTENT,
+        30000,
+        50000,
+        offer_price=8500,
+        duration_days=7,
+        offer_title=title,
+        payment_type_label="Безопасная",
+    )
+    await _verify_approved_form(
+        page, CONTENT, 8500, 7, offer_title=title, payment_type_label="Безопасная"
+    )
+    selected = await page.locator(".offer-payment-type__item.active").inner_text()
+    assert "Целиком, когда заказ выполнен" in selected
+    assert "По мере выполнения задач" not in selected
     assert await page.evaluate("window.paymentClicked") is True
 
 

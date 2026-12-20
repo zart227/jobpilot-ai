@@ -42,10 +42,12 @@ from app.services.kwork_browser import is_kwork_connects_limit_error, is_kwork_o
 from app.services.kwork_pause import (
     blocks_kwork_operator_send,
     format_connects_balance_line,
+    format_kwork_connects_status_line,
     format_kwork_pause_reason,
     get_kwork_connects_status_summary,
     get_kwork_pause_reason,
     is_kwork_paused,
+    load_pause_state,
 )
 from app.services.notification_outbox import deliver_notification_outbox, enqueue_notification
 from app.services.proposal_sender import ProposalSender
@@ -182,14 +184,23 @@ def format_platform_success_message(
     if (platform or (job.platform if job else None)) == "kwork":
         remaining = (send_debug or {}).get("connects_remaining")
         total = (send_debug or {}).get("connects_total")
+        replenish = (send_debug or {}).get("connects_replenish_text")
         if remaining is None and total is None:
             summary = get_kwork_connects_status_summary()
             if summary:
                 lines.append(f"\n{summary}.")
         else:
-            balance = format_connects_balance_line(
+            paused_until = None
+            if replenish is None:
+                state = load_pause_state()
+                if state:
+                    replenish = state.replenish_text
+                    paused_until = state.paused_until
+            balance = format_kwork_connects_status_line(
                 int(remaining) if remaining is not None else None,
                 int(total) if total is not None else None,
+                replenish_text=str(replenish) if replenish else None,
+                paused_until=paused_until,
             )
             if balance:
                 lines.append(f"\n{balance}.")
@@ -540,6 +551,27 @@ def format_kwork_connects_limit_message(
         parts.append(f" {html.escape(reason.split('до ', 1)[1])}.")
     else:
         parts.append(" Точную дату смотрите в личном кабинете Kwork → раздел «Коннекты».")
+
+    summary = None
+    state = load_pause_state()
+    if state and state.connects_remaining is not None:
+        summary = format_kwork_connects_status_line(
+            state.connects_remaining,
+            state.connects_total,
+            replenish_text=state.replenish_text,
+            paused_until=state.paused_until,
+        )
+    elif send_debug:
+        remaining = send_debug.get("connects_remaining")
+        if remaining is not None:
+            summary = format_kwork_connects_status_line(
+                int(remaining),
+                send_debug.get("connects_total"),
+                replenish_text=send_debug.get("connects_replenish_text"),
+            )
+    if summary:
+        parts.append(f"\n\n<b>Сейчас на Kwork:</b> {html.escape(summary)}.")
+
     parts.append("\n\nОтклик остаётся в статусе «одобрен» — его можно отправить после пополнения.")
     return "".join(parts)
 

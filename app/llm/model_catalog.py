@@ -29,6 +29,9 @@ _openrouter_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _ollama_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _ollama_details_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 _ollama_entitlement_cache: dict[str, tuple[float, list[str]]] = {}
+_openrouter_unavailable_until: dict[str, float] = {}
+_openrouter_last_good: dict[str, str] = {}
+_OPENROUTER_UNAVAILABLE_SECONDS = 300.0
 
 
 class ModelTask(str, Enum):
@@ -159,17 +162,47 @@ async def fetch_openrouter_models(settings: Settings) -> list[dict[str, Any]]:
     return list(data)
 
 
+def mark_openrouter_model_unavailable(model_id: str, *, seconds: float | None = None) -> None:
+    """Skip a free model for a short cooldown after 429 or an empty completion."""
+    cleaned = (model_id or "").strip()
+    if not cleaned:
+        return
+    ttl = _OPENROUTER_UNAVAILABLE_SECONDS if seconds is None else max(1.0, seconds)
+    _openrouter_unavailable_until[cleaned] = time.monotonic() + ttl
+
+
+def remember_openrouter_model_success(task: ModelTask, model_id: str) -> None:
+    """Keep the last working auto model so the next call does not restart from a 429."""
+    cleaned = (model_id or "").strip()
+    if cleaned:
+        _openrouter_last_good[task.value] = cleaned
+
+
+def _openrouter_model_available(model_id: str) -> bool:
+    until = _openrouter_unavailable_until.get(model_id)
+    if until is None:
+        return True
+    if until <= time.monotonic():
+        _openrouter_unavailable_until.pop(model_id, None)
+        return True
+    return False
+
+
 def select_openrouter_free_model(
     records: list[dict[str, Any]],
     *,
     task: ModelTask,
     prefer_csv: str,
+    exclude: set[str] | None = None,
 ) -> str:
     min_context = _min_context_for_task(task)
+    skipped = {item.strip() for item in (exclude or set()) if item and item.strip()}
     candidates: list[str] = []
     for record in records:
         model_id = str(record.get("id") or "").strip()
-        if not model_id:
+        if not model_id or is_auto_model_name(model_id) or model_id in skipped:
+            continue
+        if not _openrouter_model_available(model_id):
             continue
         if not _openrouter_supports_chat(record, min_context=min_context):
             continue
@@ -182,8 +215,12 @@ def select_openrouter_free_model(
             "No OpenRouter model with confirmed zero pricing for chat completion",
             retryable=False,
         )
-    candidates.sort(key=lambda mid: _prefer_rank(mid, prefer_csv))
-    chosen = candidates[0]
+    last_good = _openrouter_last_good.get(task.value)
+    if last_good in candidates and not prefer_csv.strip():
+        chosen = last_good
+    else:
+        candidates.sort(key=lambda mid: _prefer_rank(mid, prefer_csv))
+        chosen = candidates[0]
     logger.info(
         "OpenRouter auto-selected free model",
         task=task.value,
@@ -198,6 +235,7 @@ async def resolve_openrouter_model(
     configured: str,
     *,
     task: ModelTask,
+    exclude: set[str] | None = None,
 ) -> str:
     if not is_auto_model_name(configured):
         return configured.strip()
@@ -205,7 +243,12 @@ async def resolve_openrouter_model(
     if task == ModelTask.SIMPLE:
         prefer = settings.openrouter_simple_auto_prefer or prefer
     records = await fetch_openrouter_models(settings)
-    return select_openrouter_free_model(records, task=task, prefer_csv=prefer)
+    return select_openrouter_free_model(
+        records,
+        task=task,
+        prefer_csv=prefer,
+        exclude=exclude,
+    )
 
 
 async def fetch_ollama_models(settings: Settings) -> list[dict[str, Any]]:
@@ -445,6 +488,8 @@ async def resolve_ollama_model(
 
 def invalidate_openrouter_catalog() -> None:
     _openrouter_cache.clear()
+    _openrouter_unavailable_until.clear()
+    _openrouter_last_good.clear()
 
 
 def invalidate_ollama_catalog() -> None:

@@ -62,6 +62,7 @@ logger = structlog.get_logger(__name__)
 _RETRYABLE_UNKNOWN_LABELS = frozenset(
     {
         "form_fill_error",
+        "form_validation_error",
         "navigation_error",
         "browser_navigation_failed",
         "exception",

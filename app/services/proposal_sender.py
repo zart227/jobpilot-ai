@@ -235,6 +235,8 @@ class ProposalSender:
                     debug["connects_remaining"] = state.connects_remaining
                 if state and state.connects_total is not None:
                     debug["connects_total"] = state.connects_total
+                if state and state.replenish_text:
+                    debug["connects_replenish_text"] = state.replenish_text
             if job.platform == "upwork":
                 remaining = await probe_upwork_connects_remaining()
                 if remaining is None:

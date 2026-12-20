@@ -100,9 +100,12 @@ def _connects_balance_available(body: str) -> bool:
     return False
 
 
-async def _read_connects_balance_from_page(page: Page) -> dict[str, int]:
+async def _read_connects_balance_from_page(page: Page) -> dict[str, int | str]:
     texts = await _visible_page_texts(page)
     fields = connects_balance_fields(texts)
+    replenish = extract_connects_replenish_text(texts)
+    if replenish:
+        fields = {**fields, "connects_replenish_text": replenish}
     if fields:
         return fields
 
@@ -113,7 +116,12 @@ async def _read_connects_balance_from_page(page: Page) -> dict[str, int]:
         await page.wait_for_timeout(1500)
     except Exception:
         return {}
-    return connects_balance_fields(await _visible_page_texts(page))
+    texts = await _visible_page_texts(page)
+    fields = connects_balance_fields(texts)
+    replenish = extract_connects_replenish_text(texts)
+    if replenish:
+        fields = {**fields, "connects_replenish_text": replenish}
+    return fields
 
 
 async def _attach_connects_balance_to_debug(
@@ -563,6 +571,22 @@ async def _fill_trumbowyg(page: Page, placeholder_part: str, value: str, *, requ
     if editor is None:
         raise RuntimeError("Редактор формы отсутствует или неоднозначен")
     await _fill_trumbowyg_editor(editor, value, require_visible=require_visible)
+
+
+async def _read_kwork_form_price_bounds(page: Page) -> tuple[int, int] | None:
+    """Read the min/max printed in the visible Kwork cost field."""
+    from app.utils.formatting import parse_kwork_price_placeholder
+
+    placeholder = await page.evaluate(
+        """() => {
+            const price = [...document.querySelectorAll('input')].find((el) => {
+                const hint = el.placeholder || '';
+                return el.offsetParent && /\\d/.test(hint) && /[-–—]/.test(hint);
+            });
+            return price ? price.placeholder : null;
+        }"""
+    )
+    return parse_kwork_price_placeholder(placeholder)
 
 
 async def _fill_price_input(page: Page, price: int) -> tuple[bool, str | None]:
@@ -1218,6 +1242,26 @@ def _normalize_duration_label(actual: str) -> str:
     return re.sub(r"(?:\s|[×✕✖])+$", "", text).strip()
 
 
+def kwork_payment_option_matches(approved_label: str, option_text: str) -> bool:
+    """True when a Kwork payment option is the approved choice.
+
+    Older forms labeled escrow as «Безопасная сделка». The current offer form
+    asks for «Желаемый порядок оплаты»; a frozen «Безопасная» approval maps to
+    paying in full when the order is completed.
+    """
+    needle = (approved_label or "").casefold().strip()
+    label = re.sub(r"\s+", " ", (option_text or "").casefold()).strip()
+    if not needle or not label:
+        return False
+    if needle in label or label in needle:
+        return True
+    return (
+        "безопасн" in needle
+        and "целиком" in label
+        and "заказ выполнен" in label
+    )
+
+
 def _duration_label_matches(actual: str, duration_days: int) -> bool:
     """True when the chip is the approved number of days, not a longer option.
 
@@ -1238,11 +1282,17 @@ def validate_approved_submission(
     *,
     offer_title: str | None = None,
     payment_type_label: str | None = None,
+    budget_min: float | None = None,
+    budget_max: float | None = None,
 ) -> None:
     if not 150 <= len(content) <= KWORK_MAX_OFFER_CHARS:
         raise ValueError("Одобренный текст должен содержать от150 до2000 символов")
     if type(offer_price) is not int or offer_price < 500:
         raise ValueError("Не задана одобренная цена")
+    if budget_min is not None or budget_max is not None:
+        from app.utils.formatting import validate_kwork_offer_price_for_budget
+
+        validate_kwork_offer_price_for_budget(offer_price, budget_min, budget_max)
     if type(duration_days) is not int or duration_days <= 0:
         raise ValueError("Не задан одобренный срок")
     if offer_title is not None:
@@ -1296,14 +1346,13 @@ async def _fill_offer_title(page: Page, offer_title: str) -> None:
 
 
 async def _fill_payment_type(page: Page, payment_type_label: str) -> None:
-    needle = payment_type_label.casefold().strip()
     items = page.locator(".offer-payment-type__item")
     count = await items.count()
     if count:
         for index in range(count):
             item = items.nth(index)
-            label = (await item.inner_text()).casefold()
-            if needle in label or label in needle:
+            label = await item.inner_text()
+            if kwork_payment_option_matches(payment_type_label, label):
                 await item.click(force=True)
                 await item.evaluate("element => element.classList.add('active', 'selected')")
                 await page.wait_for_timeout(400)
@@ -1354,7 +1403,11 @@ async def _verify_approved_form(
                 item.getAttribute('aria-checked') === 'true'
             );
             const activeText = (selected ? selected.textContent : paymentItems[0].textContent || '').toLowerCase();
-            if (!activeText.includes(needle) && !needle.split(' ').some(part => part.length > 3 && activeText.includes(part)))
+            const paymentMatches = activeText.includes(needle)
+                || needle.includes(activeText)
+                || needle.split(' ').some(part => part.length > 3 && activeText.includes(part))
+                || (needle.includes('безопасн') && activeText.includes('целиком') && activeText.includes('заказ выполнен'));
+            if (!paymentMatches)
                 return {error: 'payment_mismatch'};
         } else if (document.querySelector('[name="payment_type"], [name="paymentType"]')) {
             if (!expectedPayment) return {error: 'unapproved_optional_control'};
@@ -1593,6 +1646,8 @@ async def _fill_offer_form(
         duration_days,
         offer_title=offer_title,
         payment_type_label=payment_type_label,
+        budget_min=budget_min,
+        budget_max=budget_max,
     )
 
     await dismiss_overlays(page)
@@ -1614,6 +1669,20 @@ async def _fill_offer_form(
     await _fill_trumbowyg(page, "решать задачу клиента", content)
 
     price = offer_price
+    live_bounds = await _read_kwork_form_price_bounds(page)
+    if live_bounds:
+        from app.utils.formatting import validate_kwork_offer_price_for_budget
+
+        try:
+            validate_kwork_offer_price_for_budget(
+                price,
+                budget_min,
+                budget_max,
+                form_min=live_bounds[0],
+                form_max=live_bounds[1],
+            )
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
 
     filled, _method = await _fill_price_input(page, price)
     if not filled:
@@ -1670,9 +1739,10 @@ async def _fail_offer(
         url=url or page.url,
         **log_kwargs,
     )
+    log_error = error.replace("\u20bd", "руб.")
     logger.error(
         "Kwork offer step failed",
-        error=error,
+        error=log_error,
         screenshot=screenshot,
         debug_file=debug_file,
         content_file=content_file,
@@ -1742,6 +1812,8 @@ async def submit_offer(
             duration_days,
             offer_title=offer_title,
             payment_type_label=payment_type_label,
+            budget_min=budget_min,
+            budget_max=budget_max,
         )
     except ValueError as exc:
         return False, str(exc), {"error_label": "invalid_approved_payload"}
@@ -2157,6 +2229,8 @@ async def send_kwork_offer(
                 duration_days,
                 offer_title=offer_title,
                 payment_type_label=payment_type_label,
+                budget_min=budget_min,
+                budget_max=budget_max,
             )
         except ValueError as exc:
             return False, str(exc), {"error_label": "invalid_approved_payload"}
@@ -2293,7 +2367,7 @@ async def _send_kwork_offer_locked(
                 pass
             logger.error(
                 "Kwork offer send failed",
-                error=str(exc),
+                error=str(exc).replace("\u20bd", "руб."),
                 url=job_url,
                 proxy=label,
                 exc_type=type(exc).__name__,

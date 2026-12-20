@@ -26,8 +26,24 @@ def _provider_label(settings: Settings, bucket: str) -> str:
     if bucket == "scoring":
         if settings.llm_simple_provider == "ollama" or settings.llm_provider == "ollama":
             return f"ollama:{_format_model(settings, settings.ollama_scoring_model)}"
+        if settings.llm_simple_provider == "gemini":
+            return f"gemini:{settings.gemini_model}"
+        if settings.llm_simple_provider == "groq":
+            return f"groq:{settings.groq_model}"
+        if settings.llm_simple_provider == "sambanova":
+            return f"sambanova:{settings.sambanova_model}"
+        if settings.llm_simple_provider == "cohere":
+            return f"cohere:{settings.cohere_model}"
         return f"{settings.llm_provider}:{settings.openai_model}"
     if bucket == "main":
+        if settings.llm_provider == "gemini":
+            return f"gemini:{settings.gemini_model}"
+        if settings.llm_provider == "groq":
+            return f"groq:{settings.groq_model}"
+        if settings.llm_provider == "sambanova":
+            return f"sambanova:{settings.sambanova_model}"
+        if settings.llm_provider == "cohere":
+            return f"cohere:{settings.cohere_model}"
         return f"{settings.llm_provider}:{settings.openai_model}"
     simple = settings.llm_simple_provider
     if simple == "same":
@@ -41,6 +57,14 @@ def _provider_label(settings: Settings, bucket: str) -> str:
         return f"openrouter:{_format_model(settings, model)}"
     if simple == "ollama":
         return f"ollama:{_format_model(settings, settings.ollama_model)}"
+    if simple == "gemini":
+        return f"gemini:{settings.gemini_simple_model}"
+    if simple == "groq":
+        return f"groq:{settings.groq_simple_model}"
+    if simple == "sambanova":
+        return f"sambanova:{settings.sambanova_simple_model}"
+    if simple == "cohere":
+        return f"cohere:{settings.cohere_simple_model}"
     return f"{simple}:{settings.openai_simple_model}"
 
 

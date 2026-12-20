@@ -75,6 +75,32 @@ def competitive_offer_price(
     return price
 
 
+def parse_kwork_price_placeholder(placeholder: str | None) -> tuple[int, int] | None:
+    """Read the min/max printed in the Kwork cost field, e.g. «4 000 - 60 000»."""
+    if not placeholder:
+        return None
+    text = normalize_ru_number(placeholder.replace("\xa0", " "))
+    match = re.search(r"(\d+)\s*[-–—]\s*(\d+)", text)
+    if not match:
+        return None
+    low, high = int(match.group(1)), int(match.group(2))
+    if low <= 0 or high < low:
+        return None
+    return low, high
+
+
+def kwork_form_price_bounds(
+    budget_min: float | None,
+    budget_max: float | None,
+) -> tuple[int, int | None]:
+    """Kwork offer form allows 20% of the desired budget, but not below 500 ₽."""
+    form_min = 500
+    if budget_min is not None and float(budget_min) > 0:
+        form_min = max(500, int(float(budget_min) * 0.2))
+    form_max = int(budget_max) if budget_max is not None else None
+    return form_min, form_max
+
+
 def resolve_kwork_offer_price(
     budget_min: float | None,
     budget_max: float | None,
@@ -95,10 +121,39 @@ def resolve_kwork_offer_price(
     if competitive is None and assessed is None:
         return None
     if competitive is None:
-        return assessed
-    if assessed is None:
-        return competitive
-    return assessed
+        price = assessed
+    elif assessed is None or (assessed <= min_price and competitive > min_price):
+        price = competitive
+    else:
+        # As low as credible: min(formula, AI scope estimate), but never below AI minimum.
+        price = max(assessed, min(competitive, assessed))
+    form_min, form_max = kwork_form_price_bounds(budget_min, budget_max)
+    price = max(price, form_min)
+    if form_max is not None and price > form_max:
+        price = form_max
+    return price
+
+
+def validate_kwork_offer_price_for_budget(
+    offer_price: int,
+    budget_min: float | None,
+    budget_max: float | None,
+    *,
+    discount_percent: float | None = None,
+    form_min: int | None = None,
+    form_max: int | None = None,
+) -> None:
+    inferred_min, inferred_max = kwork_form_price_bounds(budget_min, budget_max)
+    low = form_min if form_min is not None else inferred_min
+    high = form_max if form_max is not None else inferred_max
+    if high is not None and offer_price > high:
+        raise ValueError(
+            f"Цена отклика {offer_price} ₽ выше бюджета заказа (до {high} ₽)"
+        )
+    if offer_price < low:
+        raise ValueError(
+            f"Цена отклика {offer_price} ₽ ниже минимума Kwork для этого заказа (от {low} ₽)"
+        )
 
 
 def format_offer_price(
@@ -197,12 +252,18 @@ KWORK_GENERIC_PHRASES = (
 )
 
 _KWORK_PRICE_LINE_RE = re.compile(
-    r"^[ \t]*(?:моя цена за выполнение составит|стоимость|цена за выполнение)"
+    r"^[ \t]*(?:моя цена за выполнение(?:\s+всех\s+задач)?\s+(?:составит|составляет)"
+    r"|стоимость|цена за выполнение)"
     r"[ \t:]*\d[\d \t\u00a0]*[ \t]*(?:₽|руб\.?)[ \t.!?]*$",
     re.IGNORECASE | re.MULTILINE,
 )
 _KWORK_RUBLE_AMOUNT_RE = re.compile(
     r"(?:(\d[\d \t\u00a0]*)[ \t]*(?:₽|руб\.?)|₽[ \t]*(\d[\d \t\u00a0]*))",
+    re.IGNORECASE,
+)
+_KWORK_INLINE_PRICE_PHRASE_RE = re.compile(
+    r"моя цена за выполнение(?:\s+всех\s+задач)?\s+(?:составит|составляет)\s+"
+    r"\d[\d \t\u00a0]*\s*(?:₽|руб\.?)\.?",
     re.IGNORECASE,
 )
 
@@ -233,7 +294,8 @@ def sync_kwork_proposal_price(
     if not text or offer_price < 500:
         return text
     line = _canonical_kwork_price_line(offer_price, currency)
-    base = _KWORK_PRICE_LINE_RE.sub(line, text)
+    base = _KWORK_INLINE_PRICE_PHRASE_RE.sub(line, text)
+    base = _KWORK_PRICE_LINE_RE.sub(line, base)
     amounts = [int(re.sub(r"\s", "", match.group(1) or match.group(2))) for match in _KWORK_RUBLE_AMOUNT_RE.finditer(base)]
     if any(amount != offer_price for amount in amounts):
         raise ValueError("Текст содержит цену, не совпадающую с оценкой")

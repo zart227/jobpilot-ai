@@ -55,8 +55,9 @@ Edit `.env` and set:
 
 ### 2. Start all services (Docker)
 
-**Windows:** one command starts Docker Desktop (if needed), Compose, Upwork Chrome,
-the Cursor bridge and the Telegram bot:
+**Windows:** one command checks what is already running, starts anything missing,
+restarts live app processes, and brings up Docker Desktop, Compose, Upwork Chrome,
+the Chrome memory watchdog, the Cursor bridge and the Telegram bot:
 
 ```powershell
 .\scripts\start-jobpilot.ps1
@@ -228,7 +229,9 @@ with the dedicated profile and CDP port:
 .\scripts\start_upwork_chrome.ps1
 ```
 
-Sign in to Upwork in the opened window. Chrome CDP rejects hostname-based `Host`
+The dedicated profile starts without extensions and with a host watchdog that
+trims idle tabs and restarts that Chrome if memory or CPU stays high. Sign in to
+Upwork in the opened window. Chrome CDP rejects hostname-based `Host`
 headers, so use the host IP that resolves from the container, not `host.docker.internal`.
 See [WINDOWS-DEPLOY.md](WINDOWS-DEPLOY.md) for the Windows Docker Desktop details.
 
@@ -278,7 +281,7 @@ MIT
 OPENROUTER_API_KEY=ваш-ключ
 LLM_SIMPLE_PROVIDER=openrouter
 OPENROUTER_SIMPLE_MODEL=auto
-OPENROUTER_FALLBACK_TO_OLLAMA=true
+OPENROUTER_FALLBACK_TO_OLLAMA=false
 ```
 
 Ключ создаётся на https://openrouter.ai/settings/keys.
@@ -294,7 +297,15 @@ OPENROUTER_FALLBACK_TO_OLLAMA=true
 
 **Ollama:** `OLLAMA_MODEL=auto` и `OLLAMA_SCORING_MODEL=auto` сверяют `/api/tags` и `/api/show` (completion и контекст). Для `https://ollama.com` дополнительно читается список free usage аккаунта в settings через `OLLAMA_SESSION_COOKIE` и `OLLAMA_AID`; API-ключ и сессия должны принадлежать одному аккаунту. Требуются квота меньше 100%, нулевой pay-as-you-go balance и отключённый auto-reload; модели с предупреждением retirement исключаются. При недоступной сессии, изменении разметки или неоднозначных данных выбор блокируется; кэш до 5 минут, платный OpenAI fallback в auto отключён. Это не серверная гарантия отсутствия списаний при параллельных изменениях аккаунта или израсходовании квоты. Изменения рабочего `.env` и перезапуск для применения выполняются отдельно.
 
-**Fallback:** при 402/429/сетевых сбоях OpenRouter может перейти на Ollama (`OPENROUTER_FALLBACK_TO_OLLAMA=true`), без скрытого перехода на платный OpenAI в этой ветке. При `OPENROUTER_FALLBACK_TO_OLLAMA=false` или пустом списке подходящих бесплатных моделей ошибка возвращается явно. Ollama при `OLLAMA_AUTO_FALLBACK` может перейти на платный `OPENAI_*` — отключайте, если нужен строго бесплатный контур.
+Ключ Gemini задаётся в `GEMINI_API_KEY` (https://aistudio.google.com/apikey). Его можно выбрать напрямую через `LLM_PROVIDER=gemini` или `LLM_SIMPLE_PROVIDER=gemini`. Если OpenRouter исчерпал бесплатные модели, при `OPENROUTER_FALLBACK_TO_GEMINI=true` запрос уходит на Gemini.
+
+Ключ Groq задаётся в `GROQ_API_KEY` (https://console.groq.com/keys). Его можно выбрать напрямую через `LLM_PROVIDER=groq` или `LLM_SIMPLE_PROVIDER=groq`. Если OpenRouter и Gemini недоступны, при `OPENROUTER_FALLBACK_TO_GROQ=true` запрос уходит на Groq.
+
+Ключ SambaNova задаётся в `SAMBANOVA_API_KEY` (https://cloud.sambanova.ai/apis). Его можно выбрать напрямую через `LLM_PROVIDER=sambanova` или `LLM_SIMPLE_PROVIDER=sambanova`. Если OpenRouter, Gemini и Groq недоступны, при `OPENROUTER_FALLBACK_TO_SAMBANOVA=true` запрос уходит на SambaNova.
+
+Ключ Cohere задаётся в `COHERE_API_KEY` (https://dashboard.cohere.com/api-keys). Его можно выбрать напрямую через `LLM_PROVIDER=cohere` или `LLM_SIMPLE_PROVIDER=cohere`. Если OpenRouter, Gemini, Groq и SambaNova недоступны, при `OPENROUTER_FALLBACK_TO_COHERE=true` запрос уходит на Cohere.
+
+**Fallback:** по умолчанию OpenRouter не переходит на Ollama. Включить этот путь можно через `OPENROUTER_FALLBACK_TO_OLLAMA=true`; на платный OpenAI в этой ветке перехода нет. При пустом списке подходящих бесплатных моделей и выключенных fallback ошибка возвращается явно. Ollama при `OLLAMA_AUTO_FALLBACK` может перейти на платный `OPENAI_*` — отключайте, если нужен строго бесплатный контур.
 
 Основные отклики и чаты используют `LLM_PROVIDER`; для OpenRouter задайте `LLM_PROVIDER=openrouter` и `OPENROUTER_MODEL=auto` или явный id.
 

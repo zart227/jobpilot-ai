@@ -16,6 +16,8 @@ from app.llm.model_catalog import (
     invalidate_ollama_catalog,
     invalidate_openrouter_catalog,
     is_auto_model_name,
+    mark_openrouter_model_unavailable,
+    remember_openrouter_model_success,
     resolve_ollama_model,
     resolve_openrouter_model,
 )
@@ -180,8 +182,248 @@ class OpenAIProvider(LLMProvider):
         raise NotImplementedError("OpenAI SDK provider does not expose a LangChain chat model")
 
 
+class GeminiProvider(LLMProvider):
+    """Gemini chat through the OpenAI-compatible Google AI Studio endpoint."""
+
+    def __init__(self, settings: Settings, *, model: str | None = None) -> None:
+        if not settings.gemini_api_key.strip():
+            raise ValueError("GEMINI_API_KEY is required when using Gemini")
+        super().__init__()
+        self._settings = settings
+        self._model = model or settings.gemini_model
+
+    async def complete(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
+        temperature = kwargs.get("temperature", 0.7)
+        proxies = get_proxy_candidates(self._settings, "gemini")
+        last_error: Exception | None = None
+        for proxy in proxies:
+            if proxy:
+                logger.info("Gemini request via proxy", proxy=mask_proxy(proxy))
+            client = AsyncOpenAI(
+                api_key=self._settings.gemini_api_key,
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                timeout=self._settings.gemini_timeout_seconds,
+                max_retries=0,
+                http_client=build_httpx_async_client(
+                    proxy=proxy, timeout_seconds=self._settings.gemini_timeout_seconds,
+                ),
+            )
+            try:
+                response = await client.chat.completions.create(
+                    model=self._model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=temperature,
+                )
+                if not response.choices:
+                    raise LLMServiceError(LLMErrorKind.SERVER, "Gemini returned no choices", True)
+                choice = response.choices[0]
+                content = choice.message.content
+                if choice.finish_reason == "length" or not content or not str(content).strip():
+                    raise LLMServiceError(LLMErrorKind.SERVER, "Gemini returned incomplete text", True)
+                text = content if isinstance(content, str) else str(content)
+                self._set_last_call_usage(
+                    usage_from_openai_compat_usage(self._model, "gemini", response.usage)
+                )
+                logger.info("Gemini response", model=self._model)
+                return text
+            except (APIConnectionError, APIStatusError, LLMServiceError) as exc:
+                last_error = exc
+                raise
+            finally:
+                await client.close()
+        if last_error:
+            raise last_error
+        return ""
+
+    def get_chat_model(self) -> BaseChatModel:
+        raise NotImplementedError("Gemini provider does not expose a LangChain chat model")
+
+
+class GroqProvider(LLMProvider):
+    """Groq chat through the OpenAI-compatible GroqCloud endpoint."""
+
+    def __init__(self, settings: Settings, *, model: str | None = None) -> None:
+        if not settings.groq_api_key.strip():
+            raise ValueError("GROQ_API_KEY is required when using Groq")
+        super().__init__()
+        self._settings = settings
+        self._model = model or settings.groq_model
+
+    async def complete(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
+        temperature = kwargs.get("temperature", 0.7)
+        proxies = get_proxy_candidates(self._settings, "groq")
+        last_error: Exception | None = None
+        for proxy in proxies:
+            if proxy:
+                logger.info("Groq request via proxy", proxy=mask_proxy(proxy))
+            client = AsyncOpenAI(
+                api_key=self._settings.groq_api_key,
+                base_url="https://api.groq.com/openai/v1",
+                timeout=self._settings.groq_timeout_seconds,
+                max_retries=0,
+                http_client=build_httpx_async_client(
+                    proxy=proxy, timeout_seconds=self._settings.groq_timeout_seconds,
+                ),
+            )
+            try:
+                response = await client.chat.completions.create(
+                    model=self._model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=temperature,
+                )
+                if not response.choices:
+                    raise LLMServiceError(LLMErrorKind.SERVER, "Groq returned no choices", True)
+                choice = response.choices[0]
+                content = choice.message.content
+                if choice.finish_reason == "length" or not content or not str(content).strip():
+                    raise LLMServiceError(LLMErrorKind.SERVER, "Groq returned incomplete text", True)
+                text = content if isinstance(content, str) else str(content)
+                self._set_last_call_usage(
+                    usage_from_openai_compat_usage(self._model, "groq", response.usage)
+                )
+                logger.info("Groq response", model=self._model)
+                return text
+            except (APIConnectionError, APIStatusError, LLMServiceError) as exc:
+                last_error = exc
+                raise
+            finally:
+                await client.close()
+        if last_error:
+            raise last_error
+        return ""
+
+    def get_chat_model(self) -> BaseChatModel:
+        raise NotImplementedError("Groq provider does not expose a LangChain chat model")
+
+
+class SambaNovaProvider(LLMProvider):
+    """SambaNova chat through the OpenAI-compatible SambaCloud endpoint."""
+
+    def __init__(self, settings: Settings, *, model: str | None = None) -> None:
+        if not settings.sambanova_api_key.strip():
+            raise ValueError("SAMBANOVA_API_KEY is required when using SambaNova")
+        super().__init__()
+        self._settings = settings
+        self._model = model or settings.sambanova_model
+
+    async def complete(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
+        temperature = kwargs.get("temperature", 0.7)
+        proxies = get_proxy_candidates(self._settings, "sambanova")
+        last_error: Exception | None = None
+        for proxy in proxies:
+            if proxy:
+                logger.info("SambaNova request via proxy", proxy=mask_proxy(proxy))
+            client = AsyncOpenAI(
+                api_key=self._settings.sambanova_api_key,
+                base_url="https://api.sambanova.ai/v1",
+                timeout=self._settings.sambanova_timeout_seconds,
+                max_retries=0,
+                http_client=build_httpx_async_client(
+                    proxy=proxy, timeout_seconds=self._settings.sambanova_timeout_seconds,
+                ),
+            )
+            try:
+                response = await client.chat.completions.create(
+                    model=self._model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=temperature,
+                )
+                if not response.choices:
+                    raise LLMServiceError(LLMErrorKind.SERVER, "SambaNova returned no choices", True)
+                choice = response.choices[0]
+                content = choice.message.content
+                if choice.finish_reason == "length" or not content or not str(content).strip():
+                    raise LLMServiceError(LLMErrorKind.SERVER, "SambaNova returned incomplete text", True)
+                text = content if isinstance(content, str) else str(content)
+                self._set_last_call_usage(
+                    usage_from_openai_compat_usage(self._model, "sambanova", response.usage)
+                )
+                logger.info("SambaNova response", model=self._model)
+                return text
+            except (APIConnectionError, APIStatusError, LLMServiceError) as exc:
+                last_error = exc
+                raise
+            finally:
+                await client.close()
+        if last_error:
+            raise last_error
+        return ""
+
+    def get_chat_model(self) -> BaseChatModel:
+        raise NotImplementedError("SambaNova provider does not expose a LangChain chat model")
+
+
+class CohereProvider(LLMProvider):
+    """Cohere chat through the OpenAI-compatible Compatibility API."""
+
+    def __init__(self, settings: Settings, *, model: str | None = None) -> None:
+        if not settings.cohere_api_key.strip():
+            raise ValueError("COHERE_API_KEY is required when using Cohere")
+        super().__init__()
+        self._settings = settings
+        self._model = model or settings.cohere_model
+
+    async def complete(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
+        temperature = kwargs.get("temperature", 0.7)
+        proxies = get_proxy_candidates(self._settings, "cohere")
+        last_error: Exception | None = None
+        for proxy in proxies:
+            if proxy:
+                logger.info("Cohere request via proxy", proxy=mask_proxy(proxy))
+            client = AsyncOpenAI(
+                api_key=self._settings.cohere_api_key,
+                base_url="https://api.cohere.ai/compatibility/v1",
+                timeout=self._settings.cohere_timeout_seconds,
+                max_retries=0,
+                http_client=build_httpx_async_client(
+                    proxy=proxy, timeout_seconds=self._settings.cohere_timeout_seconds,
+                ),
+            )
+            try:
+                response = await client.chat.completions.create(
+                    model=self._model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=temperature,
+                )
+                if not response.choices:
+                    raise LLMServiceError(LLMErrorKind.SERVER, "Cohere returned no choices", True)
+                choice = response.choices[0]
+                content = choice.message.content
+                if choice.finish_reason == "length" or not content or not str(content).strip():
+                    raise LLMServiceError(LLMErrorKind.SERVER, "Cohere returned incomplete text", True)
+                text = content if isinstance(content, str) else str(content)
+                self._set_last_call_usage(
+                    usage_from_openai_compat_usage(self._model, "cohere", response.usage)
+                )
+                logger.info("Cohere response", model=self._model)
+                return text
+            except (APIConnectionError, APIStatusError, LLMServiceError) as exc:
+                last_error = exc
+                raise
+            finally:
+                await client.close()
+        if last_error:
+            raise last_error
+        return ""
+
+    def get_chat_model(self) -> BaseChatModel:
+        raise NotImplementedError("Cohere provider does not expose a LangChain chat model")
+
+
 class OpenRouterProvider(LLMProvider):
-    """OpenAI-compatible chat API with an optional, non-paid Ollama fallback."""
+    """OpenAI-compatible chat API with optional Gemini, Groq, SambaNova, Cohere or Ollama fallback."""
 
     def __init__(
         self,
@@ -198,7 +440,12 @@ class OpenRouterProvider(LLMProvider):
         self._task = task
         self._resolved_model: str | None = None
 
-    async def _resolve_model(self, *, refresh: bool = False) -> str:
+    async def _resolve_model(
+        self,
+        *,
+        refresh: bool = False,
+        exclude: set[str] | None = None,
+    ) -> str:
         if refresh:
             invalidate_openrouter_catalog()
             self._resolved_model = None
@@ -208,10 +455,112 @@ class OpenRouterProvider(LLMProvider):
             self._settings,
             self._model,
             task=self._task,
+            exclude=exclude,
         )
         return self._resolved_model
 
+    def _gemini_fallback_ready(self) -> bool:
+        return bool(
+            self._settings.openrouter_fallback_to_gemini
+            and self._settings.gemini_api_key.strip()
+        )
+
+    def _groq_fallback_ready(self) -> bool:
+        return bool(
+            self._settings.openrouter_fallback_to_groq
+            and self._settings.groq_api_key.strip()
+        )
+
+    def _sambanova_fallback_ready(self) -> bool:
+        return bool(
+            self._settings.openrouter_fallback_to_sambanova
+            and self._settings.sambanova_api_key.strip()
+        )
+
+    def _cohere_fallback_ready(self) -> bool:
+        return bool(
+            self._settings.openrouter_fallback_to_cohere
+            and self._settings.cohere_api_key.strip()
+        )
+
+    def _ollama_fallback_ready(self) -> bool:
+        return bool(self._settings.openrouter_fallback_to_ollama)
+
+    def _fallback_ready(self) -> bool:
+        return (
+            self._gemini_fallback_ready()
+            or self._groq_fallback_ready()
+            or self._sambanova_fallback_ready()
+            or self._cohere_fallback_ready()
+            or self._ollama_fallback_ready()
+        )
+
     async def _fallback(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
+        last_error: Exception | None = None
+        if self._gemini_fallback_ready():
+            model = (
+                self._settings.gemini_simple_model
+                if self._task == ModelTask.SIMPLE
+                else self._settings.gemini_model
+            )
+            try:
+                gemini = GeminiProvider(self._settings, model=model)
+                text = await gemini.complete(system_prompt, user_prompt, **kwargs)
+                self._set_last_call_usage(gemini.consume_last_call_usage())
+                return text
+            except Exception as exc:
+                last_error = exc
+                logger.warning("Gemini fallback failed", error=type(exc).__name__)
+        if self._groq_fallback_ready():
+            model = (
+                self._settings.groq_simple_model
+                if self._task == ModelTask.SIMPLE
+                else self._settings.groq_model
+            )
+            try:
+                groq = GroqProvider(self._settings, model=model)
+                text = await groq.complete(system_prompt, user_prompt, **kwargs)
+                self._set_last_call_usage(groq.consume_last_call_usage())
+                return text
+            except Exception as exc:
+                last_error = exc
+                logger.warning("Groq fallback failed", error=type(exc).__name__)
+        if self._sambanova_fallback_ready():
+            model = (
+                self._settings.sambanova_simple_model
+                if self._task == ModelTask.SIMPLE
+                else self._settings.sambanova_model
+            )
+            try:
+                sambanova = SambaNovaProvider(self._settings, model=model)
+                text = await sambanova.complete(system_prompt, user_prompt, **kwargs)
+                self._set_last_call_usage(sambanova.consume_last_call_usage())
+                return text
+            except Exception as exc:
+                last_error = exc
+                logger.warning("SambaNova fallback failed", error=type(exc).__name__)
+        if self._cohere_fallback_ready():
+            model = (
+                self._settings.cohere_simple_model
+                if self._task == ModelTask.SIMPLE
+                else self._settings.cohere_model
+            )
+            try:
+                cohere = CohereProvider(self._settings, model=model)
+                text = await cohere.complete(system_prompt, user_prompt, **kwargs)
+                self._set_last_call_usage(cohere.consume_last_call_usage())
+                return text
+            except Exception as exc:
+                last_error = exc
+                logger.warning("Cohere fallback failed", error=type(exc).__name__)
+        if not self._ollama_fallback_ready():
+            if last_error:
+                raise last_error
+            raise LLMServiceError(
+                LLMErrorKind.SERVER,
+                "OpenRouter fallback providers are unavailable",
+                retryable=False,
+            )
         updates: dict[str, Any] = {"ollama_auto_fallback": False}
         if is_auto_model_name(self._model):
             updates["ollama_model"] = "auto"
@@ -222,16 +571,29 @@ class OpenRouterProvider(LLMProvider):
         return text
 
     async def complete(self, system_prompt: str, user_prompt: str, **kwargs: Any) -> str:
-        # Free-model limits are shared across proxies; do not rotate on 429.
+        # Free-model limits are shared across proxies; do not rotate proxies on 429.
+        # Auto mode may still try the next confirmed-free OpenRouter model.
         proxy = get_proxy_candidates(self._settings, "openrouter")[0]
         last_model_error: APIStatusError | None = None
-        for attempt in range(2):
+        auto = is_auto_model_name(self._model)
+        excluded: set[str] = set()
+        max_attempts = 8 if auto else 2
+        for attempt in range(max_attempts):
             try:
-                model = await self._resolve_model(refresh=attempt > 0)
+                model = await self._resolve_model(
+                    refresh=attempt > 0 and not auto,
+                    exclude=excluded,
+                )
             except LLMServiceError as exc:
-                if not exc.retryable or not self._settings.openrouter_fallback_to_ollama:
+                if auto and excluded and self._fallback_ready():
+                    logger.warning(
+                        "OpenRouter auto models exhausted, falling back",
+                        excluded_count=len(excluded),
+                    )
+                    return await self._fallback(system_prompt, user_prompt, **kwargs)
+                if not exc.retryable or not self._fallback_ready():
                     raise
-                logger.warning("OpenRouter catalog unavailable, falling back to Ollama")
+                logger.warning("OpenRouter catalog unavailable, falling back")
                 return await self._fallback(system_prompt, user_prompt, **kwargs)
             client = AsyncOpenAI(
                 api_key=self._settings.openrouter_api_key,
@@ -260,9 +622,21 @@ class OpenRouterProvider(LLMProvider):
                 self._set_last_call_usage(
                     usage_from_openai_compat_usage(model, "openrouter", response.usage)
                 )
+                if auto:
+                    remember_openrouter_model_success(self._task, model)
                 return content
             except APIStatusError as exc:
-                if exc.status_code == 404 and attempt == 0 and is_auto_model_name(self._model):
+                if auto and exc.status_code in {400, 402, 404, 408, 429, 500, 502, 503, 504}:
+                    last_model_error = exc
+                    excluded.add(model)
+                    mark_openrouter_model_unavailable(model)
+                    logger.warning(
+                        "OpenRouter auto-selected model failed, trying next free model",
+                        model=model,
+                        status_code=exc.status_code,
+                    )
+                    continue
+                if exc.status_code == 404 and attempt == 0 and auto:
                     last_model_error = exc
                     logger.warning(
                         "OpenRouter auto-selected model unavailable, refreshing catalog",
@@ -270,29 +644,43 @@ class OpenRouterProvider(LLMProvider):
                     )
                     continue
                 recoverable = exc.status_code in {402, 408, 429, 500, 502, 503, 504}
-                if recoverable and self._settings.openrouter_fallback_to_ollama:
+                if recoverable and self._fallback_ready():
                     logger.warning(
-                        "OpenRouter unavailable, falling back to Ollama",
+                        "OpenRouter unavailable, falling back",
                         configured_model=self._model,
                         status_code=exc.status_code,
                     )
                     return await self._fallback(system_prompt, user_prompt, **kwargs)
                 raise
             except (APIConnectionError, LLMServiceError) as exc:
+                if auto and isinstance(exc, LLMServiceError) and exc.retryable:
+                    excluded.add(model)
+                    mark_openrouter_model_unavailable(model)
+                    logger.warning(
+                        "OpenRouter auto-selected model returned unusable text, trying next free model",
+                        model=model,
+                    )
+                    continue
                 recoverable = (
                     isinstance(exc, APIConnectionError)
                     or isinstance(exc, LLMServiceError) and exc.retryable
                 )
-                if not recoverable or not self._settings.openrouter_fallback_to_ollama:
+                if not recoverable or not self._fallback_ready():
                     raise
                 logger.warning(
-                    "OpenRouter unavailable, falling back to Ollama",
+                    "OpenRouter unavailable, falling back",
                     configured_model=self._model,
                     resolved_model=model,
                 )
                 return await self._fallback(system_prompt, user_prompt, **kwargs)
             finally:
                 await client.close()
+        if auto and self._fallback_ready():
+            logger.warning(
+                "OpenRouter auto models exhausted, falling back",
+                excluded_count=len(excluded),
+            )
+            return await self._fallback(system_prompt, user_prompt, **kwargs)
         if last_model_error:
             raise last_model_error
         raise LLMServiceError(
@@ -561,10 +949,24 @@ class AnthropicProvider(LLMProvider):
 
 def _build_provider(
     cfg: Settings,
-    provider: Literal["openai", "anthropic", "cursor", "ollama", "openrouter"],
+    provider: Literal[
+        "openai", "anthropic", "cursor", "ollama", "openrouter", "gemini", "groq", "sambanova", "cohere"
+    ],
 ) -> LLMProvider:
     if provider == "openrouter":
         return OpenRouterProvider(cfg, task=ModelTask.MAIN)
+    if provider == "gemini":
+        logger.info("JobPilot AI using Gemini", model=cfg.gemini_model)
+        return GeminiProvider(cfg, model=cfg.gemini_model)
+    if provider == "groq":
+        logger.info("JobPilot AI using Groq", model=cfg.groq_model)
+        return GroqProvider(cfg, model=cfg.groq_model)
+    if provider == "sambanova":
+        logger.info("JobPilot AI using SambaNova", model=cfg.sambanova_model)
+        return SambaNovaProvider(cfg, model=cfg.sambanova_model)
+    if provider == "cohere":
+        logger.info("JobPilot AI using Cohere", model=cfg.cohere_model)
+        return CohereProvider(cfg, model=cfg.cohere_model)
     if provider == "cursor":
         logger.info("JobPilot AI using Cursor SDK", model=cfg.cursor_model)
         return CursorProvider(cfg)
@@ -603,6 +1005,14 @@ def get_simple_llm_provider(settings: Settings | None = None) -> LLMProvider:
             return OpenAIProvider(cfg, model=cfg.openai_simple_model)
     if simple == "openrouter":
         return OpenRouterProvider(cfg, model=cfg.openrouter_simple_model, task=ModelTask.SIMPLE)
+    if simple == "gemini":
+        return GeminiProvider(cfg, model=cfg.gemini_simple_model)
+    if simple == "groq":
+        return GroqProvider(cfg, model=cfg.groq_simple_model)
+    if simple == "sambanova":
+        return SambaNovaProvider(cfg, model=cfg.sambanova_simple_model)
+    if simple == "cohere":
+        return CohereProvider(cfg, model=cfg.cohere_simple_model)
     if simple == "openai":
         return OpenAIProvider(cfg, model=cfg.openai_simple_model)
     return _build_provider(cfg, simple)
@@ -617,4 +1027,12 @@ def get_scoring_llm_provider(settings: Settings | None = None) -> LLMProvider:
         )
     if cfg.llm_simple_provider == "openrouter":
         return OpenRouterProvider(cfg, model=cfg.openrouter_model, task=ModelTask.SCORING)
+    if cfg.llm_simple_provider == "gemini":
+        return GeminiProvider(cfg, model=cfg.gemini_model)
+    if cfg.llm_simple_provider == "groq":
+        return GroqProvider(cfg, model=cfg.groq_model)
+    if cfg.llm_simple_provider == "sambanova":
+        return SambaNovaProvider(cfg, model=cfg.sambanova_model)
+    if cfg.llm_simple_provider == "cohere":
+        return CohereProvider(cfg, model=cfg.cohere_model)
     return get_llm_provider(cfg)

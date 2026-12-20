@@ -1,5 +1,6 @@
+from app.config import Settings
 from app.llm.errors import LLMErrorKind, classify_llm_error
-from app.llm.ollama_usage import parse_settings_html
+from app.llm.ollama_usage import ollama_is_in_use, parse_settings_html
 
 SAMPLE_HTML = """
 <h2>Cloud usage</h2>
@@ -45,3 +46,23 @@ def test_classify_session_quota_error() -> None:
     assert err.kind == LLMErrorKind.QUOTA
     assert err.quota_period == "session"
     assert not err.retryable
+
+
+def test_ollama_is_unused_when_openrouter_fallback_is_off() -> None:
+    cfg = Settings(
+        _env_file=None,
+        LLM_PROVIDER="openai",
+        LLM_SIMPLE_PROVIDER="openrouter",
+        OPENROUTER_FALLBACK_TO_OLLAMA=False,
+    )
+    assert ollama_is_in_use(cfg) is False
+
+
+def test_ollama_is_used_when_simple_provider_is_ollama() -> None:
+    cfg = Settings(
+        _env_file=None,
+        LLM_PROVIDER="openai",
+        LLM_SIMPLE_PROVIDER="ollama",
+        OPENROUTER_FALLBACK_TO_OLLAMA=False,
+    )
+    assert ollama_is_in_use(cfg) is True

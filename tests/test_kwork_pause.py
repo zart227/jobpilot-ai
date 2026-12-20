@@ -104,6 +104,44 @@ def test_format_kwork_success_message_includes_connects() -> None:
     assert "коннект" in msg.lower()
 
 
+def test_format_kwork_connects_status_line_includes_replenish() -> None:
+    from app.services.kwork_pause import format_kwork_connects_status_line
+
+    line = format_kwork_connects_status_line(
+        29,
+        30,
+        replenish_text="10 ноября",
+    )
+    assert "29 из 30" in line
+    assert "10 ноября" in line
+    assert "к сожалению" not in line
+    assert "пополнятся 10 ноября" in line
+
+
+def test_get_kwork_connects_status_summary_includes_replenish(tmp_path) -> None:
+    from app.services.kwork_pause import get_kwork_connects_status_summary, save_pause_state
+
+    state_file = tmp_path / "pause.json"
+    settings = Settings(
+        _env_file=None,
+        KWORK_PAUSE_STATE_FILE=str(state_file),
+    )
+    save_pause_state(
+        KworkPauseState(
+            paused=False,
+            paused_until=None,
+            connects_remaining=5,
+            connects_total=30,
+            replenish_text="20 декабря",
+        ),
+        settings,
+    )
+    summary = get_kwork_connects_status_summary(settings)
+    assert summary is not None
+    assert "5 из 30" in summary
+    assert "20 декабря" in summary
+
+
 def test_manual_pause_bootstrap_without_state_file(tmp_path) -> None:
     state_file = tmp_path / "pause.json"
     settings = Settings(

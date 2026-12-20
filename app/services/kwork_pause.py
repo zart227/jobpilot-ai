@@ -210,6 +210,33 @@ def format_connects_balance_line(
     return f"Осталось {remaining} коннектов"
 
 
+def format_kwork_connects_replenish_note(
+    replenish_text: str | None = None,
+    paused_until: date | None = None,
+) -> str:
+    if replenish_text:
+        return f", пополнятся {replenish_text.strip()}"
+    if paused_until:
+        return f", пополнятся {paused_until.strftime('%d.%m.%Y')}"
+    return ""
+
+
+def format_kwork_connects_status_line(
+    remaining: int | None,
+    total: int | None = None,
+    *,
+    replenish_text: str | None = None,
+    paused_until: date | None = None,
+    include_replenish: bool = True,
+) -> str:
+    balance = format_connects_balance_line(remaining, total)
+    if not balance:
+        return ""
+    if include_replenish:
+        balance += format_kwork_connects_replenish_note(replenish_text, paused_until)
+    return balance
+
+
 def connects_balance_fields(body: str) -> dict[str, int]:
     quota = parse_connects_quota(body)
     if quota is None:
@@ -225,7 +252,12 @@ def get_kwork_connects_status_summary(settings: Settings | None = None) -> str |
     state = load_pause_state(settings)
     if not state or state.connects_remaining is None:
         return None
-    return format_connects_balance_line(state.connects_remaining, state.connects_total)
+    return format_kwork_connects_status_line(
+        state.connects_remaining,
+        state.connects_total,
+        replenish_text=state.replenish_text,
+        paused_until=state.paused_until,
+    )
 
 
 def parse_replenish_date_ru(text: str, *, today: date | None = None) -> date | None:
@@ -357,7 +389,13 @@ def format_kwork_pause_reason(settings: Settings | None = None) -> str:
     state = load_pause_state(settings)
     balance = ""
     if state and state.connects_remaining is not None:
-        balance = f" ({format_connects_balance_line(state.connects_remaining, state.connects_total)})"
+        line = format_kwork_connects_status_line(
+            state.connects_remaining,
+            state.connects_total,
+            replenish_text=state.replenish_text,
+            paused_until=state.paused_until,
+        )
+        balance = f" ({line})" if line else ""
     return (
         f"Kwork приостановлен до {until_text} — лимит коннектов исчерпан{balance}. "
         "Поиск новых заданий, генерация откликов и отправка отключены."

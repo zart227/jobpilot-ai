@@ -74,10 +74,12 @@ class Settings(BaseSettings):
         default="jobpilot_ai", alias="QDRANT_COLLECTION_PREFIX"
     )
 
-    llm_provider: Literal["openai", "anthropic", "cursor", "openrouter"] = Field(
+    llm_provider: Literal["openai", "anthropic", "cursor", "openrouter", "gemini", "groq", "sambanova", "cohere"] = Field(
         default="openai", alias="LLM_PROVIDER"
     )
-    llm_simple_provider: Literal["ollama", "openai", "anthropic", "cursor", "openrouter", "same"] = Field(
+    llm_simple_provider: Literal[
+        "ollama", "openai", "anthropic", "cursor", "openrouter", "gemini", "groq", "sambanova", "cohere", "same"
+    ] = Field(
         default="ollama",
         alias="LLM_SIMPLE_PROVIDER",
         description="Provider for filter/learning/summaries; scoring uses OLLAMA_SCORING_MODEL; proposals and chats use LLM_PROVIDER",
@@ -125,8 +127,28 @@ class Settings(BaseSettings):
     openrouter_model: str = Field(default="openrouter/free", alias="OPENROUTER_MODEL")
     openrouter_simple_model: str = Field(default="openrouter/free", alias="OPENROUTER_SIMPLE_MODEL")
     openrouter_timeout_seconds: float = Field(default=120.0, gt=0, alias="OPENROUTER_TIMEOUT_SECONDS")
-    openrouter_fallback_to_ollama: bool = Field(default=True, alias="OPENROUTER_FALLBACK_TO_OLLAMA")
+    openrouter_fallback_to_ollama: bool = Field(default=False, alias="OPENROUTER_FALLBACK_TO_OLLAMA")
+    openrouter_fallback_to_gemini: bool = Field(default=True, alias="OPENROUTER_FALLBACK_TO_GEMINI")
     openrouter_proxy_list: str = Field(default="", alias="OPENROUTER_PROXY_LIST")
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
+    gemini_simple_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_SIMPLE_MODEL")
+    gemini_timeout_seconds: float = Field(default=60.0, gt=0, alias="GEMINI_TIMEOUT_SECONDS")
+    groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
+    groq_model: str = Field(default="openai/gpt-oss-120b", alias="GROQ_MODEL")
+    groq_simple_model: str = Field(default="openai/gpt-oss-20b", alias="GROQ_SIMPLE_MODEL")
+    groq_timeout_seconds: float = Field(default=60.0, gt=0, alias="GROQ_TIMEOUT_SECONDS")
+    openrouter_fallback_to_groq: bool = Field(default=True, alias="OPENROUTER_FALLBACK_TO_GROQ")
+    sambanova_api_key: str = Field(default="", alias="SAMBANOVA_API_KEY")
+    sambanova_model: str = Field(default="gpt-oss-120b", alias="SAMBANOVA_MODEL")
+    sambanova_simple_model: str = Field(default="gemma-4-31B-it", alias="SAMBANOVA_SIMPLE_MODEL")
+    sambanova_timeout_seconds: float = Field(default=60.0, gt=0, alias="SAMBANOVA_TIMEOUT_SECONDS")
+    openrouter_fallback_to_sambanova: bool = Field(default=True, alias="OPENROUTER_FALLBACK_TO_SAMBANOVA")
+    cohere_api_key: str = Field(default="", alias="COHERE_API_KEY")
+    cohere_model: str = Field(default="command-a-plus-05-2026", alias="COHERE_MODEL")
+    cohere_simple_model: str = Field(default="command-r7b-12-2024", alias="COHERE_SIMPLE_MODEL")
+    cohere_timeout_seconds: float = Field(default=60.0, gt=0, alias="COHERE_TIMEOUT_SECONDS")
+    openrouter_fallback_to_cohere: bool = Field(default=True, alias="OPENROUTER_FALLBACK_TO_COHERE")
     openrouter_models_cache_seconds: int = Field(
         default=300,
         ge=30,
@@ -442,6 +464,44 @@ class Settings(BaseSettings):
         default="",
         alias="UPWORK_CDP_URL",
         description="Optional Chrome DevTools URL for a logged-in visible Chrome",
+    )
+    upwork_chrome_memory_warn_mb: int = Field(
+        default=1536,
+        ge=256,
+        alias="UPWORK_CHROME_MEMORY_WARN_MB",
+        description="Log a warning when the dedicated Upwork Chrome exceeds this working set",
+    )
+    upwork_chrome_memory_limit_mb: int = Field(
+        default=2560,
+        ge=512,
+        alias="UPWORK_CHROME_MEMORY_LIMIT_MB",
+        description="Restart the dedicated Upwork Chrome when idle memory stays above this",
+    )
+    upwork_chrome_max_idle_tabs: int = Field(
+        default=1,
+        ge=1,
+        le=4,
+        alias="UPWORK_CHROME_MAX_IDLE_TABS",
+        description="Keep at most this many page tabs while the Upwork CDP lock is free",
+    )
+    upwork_chrome_cpu_limit_percent: int = Field(
+        default=70,
+        ge=10,
+        le=100,
+        alias="UPWORK_CHROME_CPU_LIMIT_PERCENT",
+        description="Restart idle Upwork Chrome after sustained CPU above this share of the host",
+    )
+    upwork_chrome_watchdog_interval_seconds: int = Field(
+        default=20,
+        ge=5,
+        alias="UPWORK_CHROME_WATCHDOG_INTERVAL_SECONDS",
+        description="How often the host watchdog samples the dedicated Upwork Chrome",
+    )
+    upwork_chrome_restart_cooldown_seconds: int = Field(
+        default=300,
+        ge=30,
+        alias="UPWORK_CHROME_RESTART_COOLDOWN_SECONDS",
+        description="Minimum pause between automatic Upwork Chrome restarts",
     )
     upwork_search_url: str = Field(
         default="https://www.upwork.com/nx/search/jobs/",

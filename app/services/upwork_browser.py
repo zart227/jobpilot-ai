@@ -15,6 +15,7 @@ import structlog
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
 from app.config import get_settings
+from app.services.upwork_chrome_guard import clear_cdp_busy_marker, write_cdp_busy_marker
 from app.services.upwork_connects import (
     CONNECTS_HISTORY_URL,
     parse_upwork_connects_remaining,
@@ -700,6 +701,12 @@ async def acquire_upwork_cdp_lock() -> None:
     except Exception:
         _CDP_ASYNC_LOCK.release()
         raise
+    try:
+        write_cdp_busy_marker(lock.path)
+    except Exception:
+        await asyncio.to_thread(lock.release)
+        _CDP_ASYNC_LOCK.release()
+        raise
     _CDP_FILE_LOCK = lock
     _CDP_LOCK_HELD = True
 
@@ -714,7 +721,10 @@ async def release_upwork_cdp_lock() -> None:
     _CDP_LOCK_HELD = False
     try:
         if lock is not None:
-            await asyncio.to_thread(lock.release)
+            try:
+                clear_cdp_busy_marker(lock.path)
+            finally:
+                await asyncio.to_thread(lock.release)
     finally:
         if _CDP_ASYNC_LOCK.locked():
             _CDP_ASYNC_LOCK.release()
@@ -730,7 +740,7 @@ def _open_context_pages(page: Page) -> list[Page]:
 async def _keep_last_cdp_page(page: Page) -> None:
     """Keep one tab alive so closing the JobPilot page does not quit Chrome and CDP."""
     try:
-        await page.goto(HOME_URL, wait_until="domcontentloaded", timeout=30000)
+        await page.goto("about:blank", wait_until="domcontentloaded", timeout=30000)
     except Exception as exc:
         logger.warning("Upwork keeper tab refresh failed", error=type(exc).__name__)
     logger.info("Upwork kept last Chrome tab open")

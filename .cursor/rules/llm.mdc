@@ -10,6 +10,6 @@ alwaysApply: false
 - Скоринг: `get_scoring_llm_provider` (`ModelTask.SCORING`).
 - Отклики, правки и ответы клиенту: `get_llm_provider` (`ModelTask.MAIN`). Задачу на другой провайдер не переносить.
 - `auto` / `openrouter/free` выбирает модель каталога с нулевыми ценами. Суффикс `:free` бесплатность не доказывает. Явный id модели оператор задаёт сам, без автопроверки цены.
-- Fallback OpenRouter ведёт на Ollama (`OPENROUTER_FALLBACK_TO_OLLAMA`), на платный OpenAI в этой ветке не переключается. Платный fallback Ollama → OpenAI включается только при `OLLAMA_AUTO_FALLBACK`.
+- Fallback OpenRouter сначала идёт на Gemini, если задан `GEMINI_API_KEY` и `OPENROUTER_FALLBACK_TO_GEMINI=true`. Затем на Groq, если задан `GROQ_API_KEY` и `OPENROUTER_FALLBACK_TO_GROQ=true`. Затем на SambaNova, если задан `SAMBANOVA_API_KEY` и `OPENROUTER_FALLBACK_TO_SAMBANOVA=true`. Затем на Cohere, если задан `COHERE_API_KEY` и `OPENROUTER_FALLBACK_TO_COHERE=true`. На Ollama переключается только при `OPENROUTER_FALLBACK_TO_OLLAMA=true`. На платный OpenAI в этой ветке не переключается. Платный fallback Ollama → OpenAI включается только при `OLLAMA_AUTO_FALLBACK`.
 - Эмбеддинги остаются на OpenAI и отдельном `OPENAI_API_KEY`.
 - Структуру ответа держать в `app/schemas/llm_outputs.py`. В лог писать имя модели и тип ошибки, не полный промпт и не текст отклика.
