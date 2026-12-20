@@ -133,6 +133,26 @@ async def test_upwork_cdp_lock_serializes_overlapping_sessions(
     )
 
 
+@pytest.mark.asyncio
+async def test_upwork_cdp_lock_writes_busy_marker_for_host_watchdog(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import upwork_browser
+
+    lock_path = tmp_path / "upwork_cdp.lock"
+    busy_path = tmp_path / "upwork_cdp.busy"
+    monkeypatch.setattr(upwork_browser, "_cdp_lock_path", lambda: lock_path)
+
+    await upwork_browser.acquire_upwork_cdp_lock()
+    try:
+        assert busy_path.is_file()
+    finally:
+        await upwork_browser.release_upwork_cdp_lock()
+
+    assert not busy_path.exists()
+
+
 class _FakeCdpPage:
     def __init__(self, context: _FakeCdpContext, url: str = "https://www.upwork.com/") -> None:
         self.context = context
@@ -200,4 +220,4 @@ async def test_cdp_cleanup_does_not_close_the_last_chrome_tab() -> None:
 
     assert last_page.closed is False
     assert context.pages == [last_page]
-    assert last_page.url.startswith("https://www.upwork.com/")
+    assert last_page.url == "about:blank"
