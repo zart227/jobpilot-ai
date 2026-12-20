@@ -91,7 +91,7 @@ class ProposalSender:
             and claim.reason == "unknown_result"
             and claim.attempt_id
             and job
-            and job.platform == "upwork"
+            and job.platform in {"upwork", "kwork"}
         ):
             from app.services.send_attempt_reconcile import reconcile_send_attempt
 
@@ -101,7 +101,7 @@ class ProposalSender:
                     "offer_action": "unchanged",
                     "reconciled": True,
                     "dry_run": False,
-                    "platform": "upwork",
+                    "platform": job.platform,
                 }
             if outcome == "not_found":
                 claim, job, proposal = await prepare_proposal_send(

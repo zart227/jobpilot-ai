@@ -107,7 +107,9 @@ async def test_reconcile_dry_run_proposal_confirms_unknown(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 @pytestmark_db
-async def test_live_kwork_proposal_reconcile_stays_inconclusive_without_payload_receipt() -> None:
+async def test_live_kwork_proposal_reconcile_stays_inconclusive_without_payload_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from app.config import Settings, get_settings
 
     get_settings.cache_clear()
@@ -155,6 +157,15 @@ async def test_live_kwork_proposal_reconcile_stays_inconclusive_without_payload_
         await session.commit()
 
     settings = Settings(_env_file=None, PLATFORM_DRY_RUN=False)
+    from unittest.mock import AsyncMock
+
+    from app.services import send_attempt_reconcile as reconcile
+
+    monkeypatch.setattr(
+        reconcile,
+        "probe_kwork_proposal_presence",
+        AsyncMock(return_value="submitted"),
+    )
     outcome = await reconcile_send_attempt(attempt_id, settings=settings)
     assert outcome == "inconclusive"
 

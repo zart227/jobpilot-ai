@@ -868,6 +868,30 @@ async def _exchange_lesson_required(page: Page) -> bool:
     )
 
 
+_KWORK_OFFER_SUBMITTED_MARKERS = (
+    "ваше предложение",
+    "вы предложили",
+    "редактировать предложение",
+    "отозвать предложение",
+    "ваш отклик",
+    "отклик отправлен",
+    "предложение отправлено",
+)
+_KWORK_OFFER_OPEN_MARKERS = (
+    "предложить услугу",
+)
+
+
+def classify_kwork_proposal_presence(body: str) -> str:
+    """Classify a Kwork project page as already offered, still open, or unknown."""
+    lowered = (body or "").lower()
+    if any(marker in lowered for marker in _KWORK_OFFER_SUBMITTED_MARKERS):
+        return "submitted"
+    if any(marker in lowered for marker in _KWORK_OFFER_OPEN_MARKERS):
+        return "not_submitted"
+    return "unknown"
+
+
 async def _verify_offer_on_project_page(page: Page, project_id: str) -> bool:
     """Check project view page for signs that our offer was submitted."""
     view_url = f"https://kwork.ru/projects/{project_id}/view"
@@ -876,16 +900,7 @@ async def _verify_offer_on_project_page(page: Page, project_id: str) -> bool:
         await page.wait_for_timeout(2500)
 
     body = (await page.inner_text("body")).lower()
-    success_markers = (
-        "ваше предложение",
-        "вы предложили",
-        "редактировать предложение",
-        "отозвать предложение",
-        "ваш отклик",
-        "отклик отправлен",
-        "предложение отправлено",
-    )
-    if any(marker in body for marker in success_markers):
+    if classify_kwork_proposal_presence(body) == "submitted":
         logger.info("Kwork offer verified on project page", project_id=project_id)
         return True
 
@@ -2501,6 +2516,44 @@ async def _send_kwork_offer_locked(
                 await close_browser(playwright, browser)
 
     return last_result
+
+
+async def probe_kwork_proposal_presence(job_url: str) -> str:
+    """Open the project page and report whether this account already sent an offer."""
+    settings = get_settings()
+    project_id = extract_site_order_id(url=job_url, platform="kwork")
+    if not project_id:
+        return "unknown"
+
+    playwright: Playwright | None = None
+    browser: Browser | None = None
+    try:
+        playwright, browser, page = await launch_browser()
+        if not await login(page, settings.kwork_email, settings.kwork_password):
+            logger.warning("Kwork proposal presence probe skipped, login failed")
+            return "unknown"
+        view_url = f"https://kwork.ru/projects/{project_id}/view"
+        await page.goto(view_url, wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(2500)
+        if "/login" in page.url or await _is_access_blocked(page):
+            return "unknown"
+        presence = classify_kwork_proposal_presence(await page.inner_text("body") or "")
+        if presence != "not_submitted":
+            return presence
+        await page.goto("https://kwork.ru/offers", wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(2500)
+        if "/login" in page.url or await _is_access_blocked(page):
+            return "unknown"
+        offers_html = await page.content()
+        if f"/projects/{project_id}" in offers_html:
+            return "unknown"
+        return "not_submitted"
+    except Exception as exc:
+        logger.warning("Kwork proposal presence probe failed", error=type(exc).__name__)
+        return "unknown"
+    finally:
+        if playwright is not None and browser is not None:
+            await close_browser(playwright, browser)
 
 
 async def verify_kwork_offer_submitted(job_url: str) -> bool:

@@ -22,6 +22,7 @@ from app.db.send_attempt_states import (
 from app.db.session import AsyncSessionLocal
 from app.db.status_transitions import allows_send_attempt_transition
 from app.services.kwork_api import clean_kwork_message_text, create_kwork_api
+from app.services.kwork_browser import probe_kwork_proposal_presence
 from app.services.send_attempt_service import _lock_attempt
 from app.services.upwork_browser import probe_upwork_proposal_presence
 
@@ -148,7 +149,7 @@ async def _reconcile_inbox_reply(attempt: SendAttempt, settings: Settings) -> Re
 
 
 async def _mark_unknown_proposal_absent(attempt_id: uuid.UUID, *, source: str) -> bool:
-    """Move an unknown Upwork attempt to known_failed after the job page shows no proposal."""
+    """Move an unknown proposal attempt to known_failed after the job page shows no offer."""
     async with AsyncSessionLocal() as session:
         attempt = await _lock_attempt(session, attempt_id)
         if not attempt or attempt.status != ATTEMPT_UNKNOWN_RESULT:
@@ -205,6 +206,13 @@ async def _reconcile_kwork_proposal(
     # A project-page "offer exists" check cannot prove this exact version/price.
     # Until a payload-specific receipt is available, require owner review; never
     # turn an old offer into confirmation of a newly edited/ambiguous submission.
+    job_url = (job.url or "").strip()
+    if not job_url:
+        return "inconclusive"
+    presence = await probe_kwork_proposal_presence(job_url)
+    if presence == "not_submitted":
+        ok = await _mark_unknown_proposal_absent(attempt.id, source="kwork_project_page")
+        return "not_found" if ok else "inconclusive"
     return "inconclusive"
 
 
