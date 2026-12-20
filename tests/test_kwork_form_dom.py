@@ -12,6 +12,7 @@ from playwright.async_api import async_playwright
 
 from app.services.kwork_browser import (
     _click_submit_offer_button,
+    _collect_visible_form_errors,
     _fill_offer_form,
     _fill_offer_title,
     _select_duration,
@@ -251,6 +252,7 @@ async def test_approved_title_and_payment_fields_are_filled(page):
         const pay = document.createElement('div');
         pay.className = 'offer-payment-type__item';
         pay.textContent = 'Безопасная сделка';
+        pay.addEventListener('click', () => pay.classList.add('active'));
         document.querySelector('form').append(pay);
     }"""
     )
@@ -446,3 +448,102 @@ async def test_hidden_price_cannot_authorize_submission(page):
     await page.locator('input[name="price"]').evaluate("el => el.type = 'hidden'")
     with pytest.raises(RuntimeError):
         await _verify_approved_form(page, CONTENT, 8500, 7)
+
+
+async def _install_late_payment_cards(page):
+    """Kwork reveals payment cards only after the offer price is entered."""
+    await page.evaluate(
+        """() => {
+        const price = document.querySelector('input[name="price"]');
+        const reveal = () => {
+            if (document.querySelector('.offer-payment-type__item')) return;
+            const wrap = document.createElement('div');
+            wrap.className = 'offer-payment-type';
+            wrap.innerHTML = `
+                <div class="offer-payment-type__header">Желаемый порядок оплаты</div>
+                <div class="offer-payment-type__item">
+                  <div class="offer-payment-type__title">Целиком, когда заказ выполнен</div>
+                  <div class="offer-payment-type__text">Оплата поступит после успешного завершения всего заказа.</div>
+                </div>
+                <div class="offer-payment-type__item">
+                  <div class="offer-payment-type__title">По мере выполнения задач</div>
+                  <div class="offer-payment-type__text">Оплата поступит частями по мере выполнения согласованных задач.</div>
+                </div>`;
+            for (const item of wrap.querySelectorAll('.offer-payment-type__item')) {
+                item.addEventListener('click', () => {
+                    wrap.querySelectorAll('.offer-payment-type__item').forEach(
+                        (node) => node.classList.remove('active')
+                    );
+                    item.classList.add('active');
+                    if (!document.querySelector('.trumbowyg-editor[placeholder*="название"]')) {
+                        const box = document.createElement('div');
+                        box.className = 'trumbowyg-box';
+                        const editor = document.createElement('div');
+                        editor.className = 'trumbowyg-editor';
+                        editor.setAttribute('placeholder', 'Введите название заказа');
+                        editor.contentEditable = 'true';
+                        const hidden = document.createElement('textarea');
+                        hidden.name = 'name';
+                        hidden.hidden = true;
+                        box.append(editor, hidden);
+                        document.querySelector('form').append(box);
+                    }
+                });
+            }
+            document.querySelector('form').append(wrap);
+        };
+        price.addEventListener('input', reveal);
+        price.addEventListener('change', reveal);
+    }"""
+    )
+
+
+async def test_payment_cards_revealed_after_price_are_selected(page):
+    title = "Автоответы на отзывы Озон"
+    await _install_late_payment_cards(page)
+    await _fill_offer_form(
+        page,
+        CONTENT,
+        30000,
+        50000,
+        offer_price=8500,
+        duration_days=7,
+        offer_title=title,
+        payment_type_label="Безопасная",
+    )
+    selected = page.locator(".offer-payment-type__item.active")
+    assert await selected.count() == 1
+    assert "Целиком, когда заказ выполнен" in await selected.inner_text()
+    await _verify_approved_form(
+        page, CONTENT, 8500, 7, offer_title=title, payment_type_label="Безопасная"
+    )
+
+
+async def test_unselected_payment_cards_fail_readback(page):
+    await set_approved_values(page)
+    await page.evaluate(
+        """() => {
+        const wrap = document.createElement('div');
+        wrap.className = 'offer-payment-type';
+        wrap.innerHTML = `
+            <div class="offer-payment-type__item">Целиком, когда заказ выполнен</div>
+            <div class="offer-payment-type__item">По мере выполнения задач</div>`;
+        document.querySelector('form').append(wrap);
+    }"""
+    )
+    with pytest.raises(RuntimeError, match="payment_mismatch"):
+        await _verify_approved_form(
+            page, CONTENT, 8500, 7, payment_type_label="Безопасная"
+        )
+
+
+async def test_visible_payment_order_error_is_collected(page):
+    await page.evaluate(
+        """() => {
+        const error = document.createElement('div');
+        error.textContent = 'Выберите желаемый порядок оплаты – целиком или по частям';
+        document.body.append(error);
+    }"""
+    )
+    errors = await _collect_visible_form_errors(page)
+    assert any("порядок оплаты" in error.lower() for error in errors)

@@ -54,6 +54,39 @@ async def test_post_click_rejection_without_exact_receipt_is_ambiguous(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_post_click_form_validation_is_known_failure(monkeypatch):
+    from app.config import Settings
+    from app.services import kwork_browser
+    from app.utils import proxy
+
+    monkeypatch.setattr(kwork_browser, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr(proxy, "get_proxy_candidates", lambda *args: [])
+    monkeypatch.setattr(
+        kwork_browser, "launch_browser", AsyncMock(return_value=(object(), object(), object()))
+    )
+    monkeypatch.setattr(kwork_browser, "login", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        kwork_browser,
+        "submit_offer",
+        AsyncMock(
+            return_value=(
+                False,
+                "Выберите желаемый порядок оплаты – целиком или по частям",
+                {
+                    "steps": ["нажатие «Предложить»"],
+                    "error_label": "form_validation_error",
+                },
+            )
+        ),
+    )
+    monkeypatch.setattr(kwork_browser, "close_browser", AsyncMock())
+    ok, _, debug = await kwork_browser._send_kwork_offer_locked(
+        "https://example.invalid/projects/1", "x" * 150, offer_price=500, duration_days=7
+    )
+    assert not ok and debug.get("ambiguous") is not True
+
+
+@pytest.mark.asyncio
 async def test_kwork_created_receipt_confirms_send(monkeypatch):
     from app.config import Settings
     from app.services import proposal_sender

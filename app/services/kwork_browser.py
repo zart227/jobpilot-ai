@@ -802,6 +802,12 @@ async def _load_seller_profile_if_needed(page: Page, info: dict[str, Any]) -> di
     return {**info, **profile}
 
 
+_KWORK_FORM_REJECTION_MARKERS = (
+    "выберите желаемый порядок оплаты",
+    "выберите минимум 1 портфолио",
+)
+
+
 async def _collect_visible_form_errors(page: Page) -> list[str]:
     errors = [
         text.strip()
@@ -812,11 +818,26 @@ async def _collect_visible_form_errors(page: Page) -> list[str]:
         ).all_inner_texts()
         if text.strip() and len(text.strip()) < 200
     ]
-    body = (await page.inner_text("body")).lower()
-    if connects_limit_exhausted(body) and not any(
+    body = await page.inner_text("body")
+    body_lower = body.lower()
+    if connects_limit_exhausted(body_lower) and not any(
         is_kwork_connects_limit_error(error) for error in errors
     ):
         errors.append(KWORK_CONNECTS_LIMIT_ERROR)
+    for marker in _KWORK_FORM_REJECTION_MARKERS:
+        if marker not in body_lower:
+            continue
+        if any(marker in error.lower() for error in errors):
+            continue
+        line = next(
+            (
+                raw.strip()
+                for raw in body.splitlines()
+                if marker in raw.lower() and raw.strip()
+            ),
+            marker,
+        )
+        errors.append(line[:200])
     return errors
 
 
@@ -1303,16 +1324,66 @@ def validate_approved_submission(
         raise ValueError("Не задан способ оплаты")
 
 
+async def _visible_locator_count(page: Page, selector: str) -> int:
+    locator = page.locator(selector)
+    visible = 0
+    for index in range(await locator.count()):
+        if await locator.nth(index).is_visible():
+            visible += 1
+    return visible
+
+
 async def _form_optional_fields(page: Page) -> tuple[bool, bool]:
-    has_title = await page.locator('.trumbowyg-editor[placeholder*="название"]').count() > 0
+    has_title = await _visible_locator_count(
+        page, '.trumbowyg-editor[placeholder*="название"]'
+    ) > 0
     if not has_title:
-        has_title = await page.locator(
-            '[name="title"], [name="kwork_title"], input[name="name"], textarea[name="name"]'
-        ).count() > 0
-    has_payment = await page.locator(".offer-payment-type__item").count() > 0
+        has_title = await _visible_locator_count(
+            page,
+            '[name="title"], [name="kwork_title"], input[name="name"], textarea[name="name"]',
+        ) > 0
+    has_payment = await _visible_locator_count(page, ".offer-payment-type__item") > 0
     if not has_payment:
-        has_payment = await page.locator('[name="payment_type"], [name="paymentType"]').count() > 0
+        has_payment = await _visible_locator_count(
+            page, '[name="payment_type"], [name="paymentType"]'
+        ) > 0
     return has_title, has_payment
+
+
+async def _fill_optional_offer_fields(
+    page: Page,
+    *,
+    offer_title: str | None,
+    payment_type_label: str | None,
+) -> None:
+    """Fill title and payment after Kwork reveals those controls.
+
+    Payment cards on the current offer form appear only after the price is
+    entered, so this runs both before and after the price field is filled.
+    """
+    has_title, has_payment = await _form_optional_fields(page)
+    if has_title:
+        if not offer_title:
+            raise RuntimeError("Требуется одобренное название заказа")
+        await _fill_offer_title(page, offer_title)
+    if has_payment:
+        if not payment_type_label:
+            raise RuntimeError("Требуется одобренный способ оплаты")
+        await _fill_payment_type(page, payment_type_label)
+    if not has_title and not has_payment:
+        extras = page.locator(UNAPPROVED_OPTIONAL_CONTROLS)
+        for index in range(await extras.count()):
+            extra = extras.nth(index)
+            name = (await extra.get_attribute("name") or "").strip()
+            # Kwork keeps a dormant textarea[name=name] in the DOM before the
+            # title editor is shown. Hidden named payment/title inputs still fail closed.
+            if await extra.is_visible() or name in {
+                "payment_type",
+                "paymentType",
+                "title",
+                "kwork_title",
+            }:
+                raise RuntimeError("Форма содержит неподтверждённое название или способ оплаты")
 
 
 async def _fill_offer_title(page: Page, offer_title: str) -> None:
@@ -1353,9 +1424,23 @@ async def _fill_payment_type(page: Page, payment_type_label: str) -> None:
             item = items.nth(index)
             label = await item.inner_text()
             if kwork_payment_option_matches(payment_type_label, label):
+                already_selected = await item.evaluate(
+                    """element => element.classList.contains('active')
+                        || element.classList.contains('selected')
+                        || element.getAttribute('aria-checked') === 'true'"""
+                )
+                if already_selected:
+                    await page.evaluate("() => { window.paymentClicked = true; }")
+                    return
                 await item.click(force=True)
-                await item.evaluate("element => element.classList.add('active', 'selected')")
                 await page.wait_for_timeout(400)
+                selected = await item.evaluate(
+                    """element => element.classList.contains('active')
+                        || element.classList.contains('selected')
+                        || element.getAttribute('aria-checked') === 'true'"""
+                )
+                if not selected:
+                    raise RuntimeError("Не удалось выбрать способ оплаты на форме Kwork")
                 await page.evaluate("() => { window.paymentClicked = true; }")
                 return
         raise RuntimeError(f"Способ оплаты «{payment_type_label}» не найден на форме")
@@ -1402,7 +1487,9 @@ async def _verify_approved_form(
                 item.classList.contains('active') || item.classList.contains('selected') ||
                 item.getAttribute('aria-checked') === 'true'
             );
-            const activeText = (selected ? selected.textContent : paymentItems[0].textContent || '').toLowerCase();
+            if (!selected)
+                return {error: 'payment_mismatch'};
+            const activeText = (selected.textContent || '').toLowerCase();
             const paymentMatches = activeText.includes(needle)
                 || needle.includes(activeText)
                 || needle.split(' ').some(part => part.length > 3 && activeText.includes(part))
@@ -1651,21 +1738,11 @@ async def _fill_offer_form(
     )
 
     await dismiss_overlays(page)
-    has_title, has_payment = await _form_optional_fields(page)
-    if has_title:
-        if not offer_title:
-            raise RuntimeError("Требуется одобренное название заказа")
-        await _fill_offer_title(page, offer_title)
-    if has_payment:
-        if not payment_type_label:
-            raise RuntimeError("Требуется одобренный способ оплаты")
-        await _fill_payment_type(page, payment_type_label)
-    if (
-        not has_title
-        and not has_payment
-        and await page.locator(UNAPPROVED_OPTIONAL_CONTROLS).count()
-    ):
-        raise RuntimeError("Форма содержит неподтверждённое название или способ оплаты")
+    await _fill_optional_offer_fields(
+        page,
+        offer_title=offer_title,
+        payment_type_label=payment_type_label,
+    )
     await _fill_trumbowyg(page, "решать задачу клиента", content)
 
     price = offer_price
@@ -1688,6 +1765,20 @@ async def _fill_offer_form(
     if not filled:
         raise RuntimeError("Поле стоимости не найдено на форме Kwork")
 
+    # Live Kwork mounts payment cards only after the price is entered.
+    # Choosing a payment card can then reveal the order-title field.
+    await page.wait_for_timeout(800)
+    await _fill_optional_offer_fields(
+        page,
+        offer_title=offer_title,
+        payment_type_label=payment_type_label,
+    )
+    await page.wait_for_timeout(400)
+    await _fill_optional_offer_fields(
+        page,
+        offer_title=offer_title,
+        payment_type_label=payment_type_label,
+    )
     await _select_duration(page, duration_days)
 
 async def _select_duration(page: Page, duration_days: int) -> None:
@@ -2336,7 +2427,7 @@ async def _send_kwork_offer_locked(
                 if not success and any(
                     str(step).startswith("нажатие «") for step in debug["steps"]
                 ):
-                    debug["ambiguous"] = True
+                    debug["ambiguous"] = debug.get("error_label") != "form_validation_error"
                 debug["steps"] = steps + debug["steps"]
             elif not success:
                 content_file = _save_submission_content(content, "submit_failed")
