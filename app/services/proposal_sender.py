@@ -86,6 +86,29 @@ class ProposalSender:
             proposal_id,
             content,
         )
+        if (
+            claim.action == "blocked"
+            and claim.reason == "unknown_result"
+            and claim.attempt_id
+            and job
+            and job.platform == "upwork"
+        ):
+            from app.services.send_attempt_reconcile import reconcile_send_attempt
+
+            outcome = await reconcile_send_attempt(claim.attempt_id)
+            if outcome == "confirmed":
+                return True, None, {
+                    "offer_action": "unchanged",
+                    "reconciled": True,
+                    "dry_run": False,
+                    "platform": "upwork",
+                }
+            if outcome == "not_found":
+                claim, job, proposal = await prepare_proposal_send(
+                    job_id,
+                    proposal_id,
+                    content,
+                )
         if claim.action == "unchanged":
             return True, None, {"offer_action": "unchanged"}
         if claim.action == "already_sent":
@@ -130,6 +153,22 @@ class ProposalSender:
         )
         if not finalized:
             return False, "Устаревший claim отправки", {"error_label": "stale_claim"}
+
+        if not success and job.platform == "upwork" and claim.attempt_id:
+            from app.services.send_attempt_reconcile import reconcile_send_attempt
+
+            outcome = await reconcile_send_attempt(claim.attempt_id)
+            debug = dict(debug or {})
+            if outcome == "confirmed":
+                success = True
+                error = None
+                debug["reconciled"] = True
+                debug["dry_run"] = False
+                debug["offer_action"] = "created"
+                debug["platform"] = "upwork"
+            elif outcome == "not_found":
+                debug["reconciled"] = True
+                debug["send_attempt_status"] = "known_failed"
 
         if success:
             logger.info(

@@ -142,6 +142,31 @@ def _upwork_order_closed_in_body(body: str) -> bool:
     return any(marker in lowered for marker in _UPWORK_ORDER_CLOSED_MARKERS)
 
 
+_UPWORK_SUBMITTED_MARKERS = (
+    "you have already submitted a proposal",
+    "already submitted a proposal",
+)
+_UPWORK_OPEN_APPLY_MARKERS = (
+    "send a proposal",
+    "submit a proposal",
+    "apply now",
+)
+
+
+def classify_upwork_proposal_presence(body: str) -> str:
+    """Classify a job page as already proposed, still open, or unknown."""
+    lowered = (body or "").lower()
+    if any(marker in lowered for marker in _UPWORK_SUBMITTED_MARKERS):
+        return "submitted"
+    if "view proposal" in lowered and not any(
+        marker in lowered for marker in _UPWORK_OPEN_APPLY_MARKERS
+    ):
+        return "submitted"
+    if any(marker in lowered for marker in _UPWORK_OPEN_APPLY_MARKERS):
+        return "not_submitted"
+    return "unknown"
+
+
 async def _page_upwork_order_closed(page: Page) -> bool:
     try:
         return _upwork_order_closed_in_body(await page.inner_text("body") or "")
@@ -1369,6 +1394,29 @@ async def probe_upwork_connects_remaining() -> int | None:
     except Exception as exc:
         logger.warning("Upwork connects probe failed", error=type(exc).__name__)
         return None
+    finally:
+        if playwright is not None and browser is not None:
+            await close_browser(playwright, browser)
+
+
+async def probe_upwork_proposal_presence(job_url: str) -> str:
+    """Open the job page and report whether this account already sent a proposal."""
+    settings = get_settings()
+    playwright: Playwright | None = None
+    browser: Browser | None = None
+    try:
+        playwright, browser, page = await launch_browser()
+        if not await login(page, settings.upwork_email, settings.upwork_password):
+            logger.warning("Upwork proposal presence probe skipped, login failed")
+            return "unknown"
+        await page.goto(job_url, wait_until="domcontentloaded", timeout=60000)
+        await page.wait_for_timeout(2500)
+        if _is_login_url(page.url) or await _is_blocked(page):
+            return "unknown"
+        return classify_upwork_proposal_presence(await page.inner_text("body") or "")
+    except Exception as exc:
+        logger.warning("Upwork proposal presence probe failed", error=type(exc).__name__)
+        return "unknown"
     finally:
         if playwright is not None and browser is not None:
             await close_browser(playwright, browser)

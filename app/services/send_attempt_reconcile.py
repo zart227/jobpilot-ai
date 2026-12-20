@@ -15,6 +15,7 @@ from app.db.send_attempt_states import (
     ATTEMPT_CONFIRMED_SENT,
     ATTEMPT_KIND_INBOX_REPLY,
     ATTEMPT_KIND_PROPOSAL,
+    ATTEMPT_KNOWN_FAILED,
     ATTEMPT_NEEDS_ATTENTION,
     ATTEMPT_UNKNOWN_RESULT,
 )
@@ -22,6 +23,7 @@ from app.db.session import AsyncSessionLocal
 from app.db.status_transitions import allows_send_attempt_transition
 from app.services.kwork_api import clean_kwork_message_text, create_kwork_api
 from app.services.send_attempt_service import _lock_attempt
+from app.services.upwork_browser import probe_upwork_proposal_presence
 
 logger = structlog.get_logger(__name__)
 
@@ -145,6 +147,52 @@ async def _reconcile_inbox_reply(attempt: SendAttempt, settings: Settings) -> Re
     return "not_found"
 
 
+async def _mark_unknown_proposal_absent(attempt_id: uuid.UUID, *, source: str) -> bool:
+    """Move an unknown Upwork attempt to known_failed after the job page shows no proposal."""
+    async with AsyncSessionLocal() as session:
+        attempt = await _lock_attempt(session, attempt_id)
+        if not attempt or attempt.status != ATTEMPT_UNKNOWN_RESULT:
+            return False
+        if not allows_send_attempt_transition(attempt.status, ATTEMPT_KNOWN_FAILED):
+            return False
+        merged = dict(attempt.platform_response or {})
+        merged["reconciliation"] = {"source": source, "presence": "not_submitted"}
+        attempt.platform_response = merged
+        attempt.status = ATTEMPT_KNOWN_FAILED
+        await session.commit()
+        logger.info(
+            "Send attempt reconciled to known_failed",
+            attempt_id=str(attempt_id),
+            source=source,
+        )
+        return True
+
+
+async def _reconcile_upwork_proposal(
+    attempt: SendAttempt, job: Job, settings: Settings
+) -> ReconcileOutcome:
+    if settings.platform_dry_run:
+        if (attempt.platform_response or {}).get("dry_run"):
+            ok = await _confirm_reconciled_send(attempt.id, source="dry_run_metadata")
+            return "confirmed" if ok else "inconclusive"
+        return "inconclusive"
+    job_url = (job.url or "").strip()
+    if not job_url:
+        return "inconclusive"
+    presence = await probe_upwork_proposal_presence(job_url)
+    if presence == "submitted":
+        ok = await _confirm_reconciled_send(
+            attempt.id,
+            source="upwork_job_page",
+            evidence={"presence": presence},
+        )
+        return "confirmed" if ok else "inconclusive"
+    if presence == "not_submitted":
+        ok = await _mark_unknown_proposal_absent(attempt.id, source="upwork_job_page")
+        return "not_found" if ok else "inconclusive"
+    return "inconclusive"
+
+
 async def _reconcile_kwork_proposal(
     attempt: SendAttempt, job: Job, settings: Settings
 ) -> ReconcileOutcome:
@@ -179,6 +227,9 @@ async def reconcile_send_attempt(
 
     if attempt.kind == ATTEMPT_KIND_PROPOSAL and job and job.platform == "kwork":
         return await _reconcile_kwork_proposal(attempt, job, settings)
+
+    if attempt.kind == ATTEMPT_KIND_PROPOSAL and job and job.platform == "upwork":
+        return await _reconcile_upwork_proposal(attempt, job, settings)
 
     return "inconclusive"
 
